@@ -77,8 +77,8 @@ impl Coverage {
             |index: usize| [((index % size.0) as f64 + 0.5) * cell[0], ((index / size.0) as f64 + 0.5) * cell[1]];
         let count = size.0 * size.1;
         let mut parts: Vec<f64> = match (&mask.gradient, &mask.circle) {
-            (Some(gradient), _) => (0..count).map(|index| along(gradient, place(index))).collect(),
-            (_, Some(circle)) => (0..count).map(|index| inside(circle, place(index))).collect(),
+            (Some(gradient), _) => (0..count).map(place).map(along(gradient)).collect(),
+            (_, Some(circle)) => (0..count).map(place).map(inside(circle)).collect(),
             (None, None) => vec![0.0; count],
         };
         for stroke in &mask.strokes {
@@ -111,17 +111,23 @@ fn smooth(value: f64) -> f64 {
     value * value * (3.0 - 2.0 * value)
 }
 
-fn along(MaskGradient { from, to }: &MaskGradient, [x, y]: [f64; 2]) -> f64 {
+/// What a gradient has at each place.
+fn along(&MaskGradient { from, to }: &MaskGradient) -> impl Fn([f64; 2]) -> f64 {
     let way = [to[0] - from[0], to[1] - from[1]];
     let length = way[0] * way[0] + way[1] * way[1];
-    1.0 - smooth(((x - from[0]) * way[0] + (y - from[1]) * way[1]) / length)
+    move |[x, y]| 1.0 - smooth(((x - from[0]) * way[0] + (y - from[1]) * way[1]) / length)
 }
 
-fn inside(MaskCircle { centre, radii, angle, feather }: &MaskCircle, [x, y]: [f64; 2]) -> f64 {
+/// What a circle has at each place.
+fn inside(&MaskCircle { centre, radii, angle, feather }: &MaskCircle) -> impl Fn([f64; 2]) -> f64 {
     let (sin, cos) = angle.to_radians().sin_cos();
-    let (x, y) = (x - centre[0], y - centre[1]);
-    let off = ((x * cos + y * sin) / radii[0]).hypot((y * cos - x * sin) / radii[1]);
-    faded(off, *feather, radii[0].min(radii[1]))
+    move |[x, y]| {
+        let (x, y) = (x - centre[0], y - centre[1]);
+        let (across, down) = ((x * cos + y * sin) / radii[0], (y * cos - x * sin) / radii[1]);
+        // Not `hypot`, which takes several times as long, and this is asked for every cell while a finger drags it.
+        let off = (across * across + down * down).sqrt();
+        faded(off, feather, radii[0].min(radii[1]))
+    }
 }
 
 /// What a round thing of this radius has at a place, `off` radii from its middle, that fades on `soft` percent of them.
