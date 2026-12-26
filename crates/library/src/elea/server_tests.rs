@@ -1766,7 +1766,7 @@ fn framed(library: &Library, key: i64) -> Vec<(String, FacePlace)> {
 }
 
 /// Waits until every change is with the server and all is quiet, and returns the events until then.
-fn sent(library: &Library, events: &Receiver<Event>) -> Vec<Event> {
+pub(super) fn sent(library: &Library, events: &Receiver<Event>) -> Vec<Event> {
     let mut seen = Vec::new();
     while queue(library).pending > 0 {
         seen.push(wait_for(events, |_| true));

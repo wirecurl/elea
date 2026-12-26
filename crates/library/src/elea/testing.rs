@@ -578,7 +578,7 @@ impl TestServer {
         })
     }
 
-    fn call(&self, user: &User, method: reqwest::Method, path: &str, body: Option<Value>) -> Value {
+    pub fn call(&self, user: &User, method: reqwest::Method, path: &str, body: Option<Value>) -> Value {
         self.runtime.block_on(async {
             let response = self.request(user, method, path, body).send().await.expect("request");
             let status = response.status();

@@ -8,6 +8,8 @@ AbstractButton {
     id: root
 
     property url source
+    // Stands in the place of a picture there is none of.
+    property string iconName
     property string caption
     property string detail
     // A small icon behind the caption, and what it says.
@@ -43,6 +45,14 @@ AbstractButton {
                 radius: root.round ? width / 2 : Theme.pictureRadius
                 source: root.source
                 sourceSize: Qt.size(480, 480)
+            }
+
+            Image {
+                anchors.centerIn: parent
+                visible: root.iconName !== "" && root.source.toString() === ""
+                source: root.iconName !== "" ? Theme.icon(root.iconName) : ""
+                sourceSize: Qt.size(40, 40)
+                opacity: Theme.secondaryText.a
             }
 
             Rectangle {

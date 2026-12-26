@@ -548,6 +548,7 @@ FocusScope {
         id: collectionsPage
         CollectionsPage {
             onBack: pages.pop()
+            onPlacesRequested: root.show(root.destinations.findIndex(destination => destination.page === placesPage))
             onOpened: (scope, id, title) => root.open(scope, id, title)
         }
     }

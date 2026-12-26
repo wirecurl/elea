@@ -440,6 +440,29 @@ mod ffi {
         cover: i64,
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PinKind {
+        Favorites,
+        /// The page of all places.
+        Places,
+        Collection,
+        Album,
+        Person,
+        Place,
+    }
+
+    struct Pin {
+        kind: PinKind,
+        /// The key of a collection, the id of an album or a person, or the city of a place; empty for the others.
+        id: String,
+    }
+
+    struct Pins {
+        /// Whether the server is known to have pins.
+        offered: bool,
+        all: Vec<Pin>,
+    }
+
     /// What a server recognises in a photo and the user can correct.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum PhotoContent {
@@ -1175,6 +1198,7 @@ mod ffi {
         LaterEdit,
         InvalidEdit,
         TooManyPresets,
+        TooManyPins,
         ImplausibleTime,
         NoCaptureTime,
         Unsupported,
@@ -1541,6 +1565,8 @@ mod ffi {
         fn set_album_order(self: &Library, id: &str, order: AlbumOrder) -> Outcome;
         /// Takes a moment in a large library.
         fn collections(self: &Library) -> Result<Collections>;
+        /// In the order the user gave them, also those the library shows nothing of.
+        fn pins(self: &Library) -> Result<Pins>;
         fn people(self: &Library) -> Result<Vec<PersonSummary>>;
         /// Those of every library, whichever the timelines show.
         fn all_people(self: &Library) -> Result<Vec<PersonSummary>>;
@@ -1865,6 +1891,10 @@ mod ffi {
         /// Has an album of the user's shown by the asset with this key, or by the one the server picks when it is
         /// negative. Elea only.
         fn set_album_cover(self: &Library, album_id: &str, key: i64) -> Outcome;
+        /// Pins something after all others, or takes its pin away. Elea only.
+        fn set_pinned(self: &Library, pin: &Pin, pinned: bool) -> Outcome;
+        /// Right before the first of `before`, or to the end when it is empty. Elea only.
+        fn move_pin(self: &Library, pin: &Pin, before: &[Pin]) -> Outcome;
         fn set_description(self: &Library, key: i64, description: &str) -> Outcome;
         /// Shows the stack of the asset as this one, for everyone who sees the library.
         fn set_key_photo(self: &Library, key: i64) -> Outcome;
@@ -2168,6 +2198,21 @@ impl Library {
             complete: is_complete,
             all: all.unwrap_or_default().into_iter().map(summary).collect(),
         })
+    }
+
+    fn pins(&self) -> elea_library::Result<ffi::Pins> {
+        let pins = self.0.pins()?;
+        Ok(ffi::Pins { offered: pins.is_some(), all: pins.unwrap_or_default().into_iter().map(Into::into).collect() })
+    }
+
+    fn set_pinned(&self, pin: &ffi::Pin, pinned: bool) -> ffi::Outcome {
+        let change = if pinned { elea_library::Library::pin } else { elea_library::Library::unpin };
+        outcome(pin.try_into().and_then(|pin| change(&self.0, &pin)))
+    }
+
+    fn move_pin(&self, pin: &ffi::Pin, before: &[ffi::Pin]) -> ffi::Outcome {
+        let before = before.first().map(TryInto::try_into).transpose();
+        outcome(before.and_then(|before| self.0.move_pin(&pin.try_into()?, before.as_ref())))
     }
 
     fn people(&self) -> elea_library::Result<Vec<ffi::PersonSummary>> {
@@ -3726,6 +3771,41 @@ impl TryFrom<&ffi::Scope> for elea_library::Scope {
     }
 }
 
+impl TryFrom<&ffi::Pin> for elea_library::Pin {
+    type Error = elea_library::Error;
+
+    fn try_from(pin: &ffi::Pin) -> elea_library::Result<Self> {
+        Ok(match pin.kind {
+            ffi::PinKind::Favorites => Self::Favorites,
+            ffi::PinKind::Places => Self::Places,
+            ffi::PinKind::Collection => {
+                Self::Collection(elea_library::collection_with(&pin.id).ok_or(elea_library::Error::Unsupported)?)
+            }
+            ffi::PinKind::Album => Self::Album(pin.id.clone()),
+            ffi::PinKind::Person => Self::Person(pin.id.clone()),
+            ffi::PinKind::Place => Self::Place(pin.id.clone()),
+            // cxx lets the other side make up a value.
+            _ => return Err(elea_library::Error::Unsupported),
+        })
+    }
+}
+
+impl From<elea_library::Pin> for ffi::Pin {
+    fn from(pin: elea_library::Pin) -> Self {
+        let (kind, id) = match pin {
+            elea_library::Pin::Favorites => (ffi::PinKind::Favorites, String::new()),
+            elea_library::Pin::Places => (ffi::PinKind::Places, String::new()),
+            elea_library::Pin::Collection(collection) => {
+                (ffi::PinKind::Collection, elea_library::collection_key(collection))
+            }
+            elea_library::Pin::Album(id) => (ffi::PinKind::Album, id),
+            elea_library::Pin::Person(id) => (ffi::PinKind::Person, id),
+            elea_library::Pin::Place(city) => (ffi::PinKind::Place, city),
+        };
+        Self { kind, id }
+    }
+}
+
 fn search_id(search: &ffi::PhotoSearch) -> String {
     let collection = elea_library::collection_with(&search.collection);
     elea_library::PhotoSearch { text: search.text.clone(), collection }.id()
@@ -4064,6 +4144,7 @@ fn error_kind(kind: elea_library::ErrorKind) -> ffi::ErrorKind {
         elea_library::ErrorKind::LaterEdit => ffi::ErrorKind::LaterEdit,
         elea_library::ErrorKind::InvalidEdit => ffi::ErrorKind::InvalidEdit,
         elea_library::ErrorKind::TooManyPresets => ffi::ErrorKind::TooManyPresets,
+        elea_library::ErrorKind::TooManyPins => ffi::ErrorKind::TooManyPins,
         elea_library::ErrorKind::ImplausibleTime => ffi::ErrorKind::ImplausibleTime,
         elea_library::ErrorKind::NoCaptureTime => ffi::ErrorKind::NoCaptureTime,
         elea_library::ErrorKind::Unsupported => ffi::ErrorKind::Unsupported,

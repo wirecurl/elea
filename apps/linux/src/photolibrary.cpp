@@ -76,6 +76,19 @@ elea::bridge::PhotoContent toBridge(PhotoLibrary::Content content)
     return elea::bridge::PhotoContent(content);
 }
 
+// In the same order.
+static_assert(int(PhotoLibrary::PinKind::Favorites) == int(elea::bridge::PinKind::Favorites));
+static_assert(int(PhotoLibrary::PinKind::Places) == int(elea::bridge::PinKind::Places));
+static_assert(int(PhotoLibrary::PinKind::Collection) == int(elea::bridge::PinKind::Collection));
+static_assert(int(PhotoLibrary::PinKind::Album) == int(elea::bridge::PinKind::Album));
+static_assert(int(PhotoLibrary::PinKind::Person) == int(elea::bridge::PinKind::Person));
+static_assert(int(PhotoLibrary::PinKind::Place) == int(elea::bridge::PinKind::Place));
+
+elea::bridge::Pin toPin(const QVariantMap &pin)
+{
+    return {elea::bridge::PinKind(pin.value(u"kind"_s).toInt()), rust::String(pin.value(u"id"_s).toString().toStdString())};
+}
+
 // The codecs Qt Multimedia decodes here, by the names the Elea server uses; it transcodes anything else.
 QByteArray decodedCodecs()
 {
@@ -204,6 +217,8 @@ PhotoLibrary::Problem toProblem(elea::bridge::ErrorKind kind)
         return PhotoLibrary::Problem::InvalidEdit;
     case ErrorKind::TooManyPresets:
         return PhotoLibrary::Problem::TooManyPresets;
+    case ErrorKind::TooManyPins:
+        return PhotoLibrary::Problem::TooManyPins;
     case ErrorKind::ImplausibleTime:
         return PhotoLibrary::Problem::ImplausibleTime;
     case ErrorKind::NoCaptureTime:
@@ -356,6 +371,7 @@ PhotoLibrary::PhotoLibrary(const QString &dataDirectory, const QString &cacheDir
     readQueue();
     readPeople();
     readCollections();
+    readPins();
     readNotices();
 
     connect(this, &PhotoLibrary::changed, this, &PhotoLibrary::memoriesChanged);
@@ -762,6 +778,37 @@ void PhotoLibrary::setCollections(const elea::bridge::Collections &read)
     emit collectionsChanged();
 }
 
+QVariantList PhotoLibrary::pins() const
+{
+    return m_pins;
+}
+
+bool PhotoLibrary::offersPins() const
+{
+    return m_offersPins;
+}
+
+void PhotoLibrary::readPins()
+{
+    try {
+        setPins(m_bridge->pins());
+    } catch (const rust::Error &) {
+        // The next change reads them again.
+    }
+}
+
+void PhotoLibrary::setPins(const elea::bridge::Pins &read)
+{
+    QVariantList pins;
+    for (const auto &pin : read.all)
+        pins.append(QVariantMap{{u"kind"_s, QVariant::fromValue(PinKind(pin.kind))}, {u"id"_s, toQString(pin.id)}});
+    if (read.offered == m_offersPins && pins == m_pins)
+        return;
+    m_offersPins = read.offered;
+    m_pins = pins;
+    emit pinsChanged();
+}
+
 QVariantList PhotoLibrary::places() const
 {
     QVariantList result;
@@ -921,6 +968,19 @@ void PhotoLibrary::undoInAlbum(const QString &undo)
 bool PhotoLibrary::setAlbumCover(const QString &albumId, qint64 key)
 {
     return report(m_bridge->set_album_cover(toRust(albumId.toUtf8()), key));
+}
+
+void PhotoLibrary::setPinned(const QVariantMap &pin, bool pinned)
+{
+    report(m_bridge->set_pinned(toPin(pin), pinned));
+}
+
+void PhotoLibrary::movePin(const QVariantMap &pin, const QVariantMap &before)
+{
+    std::vector<elea::bridge::Pin> next;
+    if (!before.isEmpty())
+        next.push_back(toPin(before));
+    report(m_bridge->move_pin(toPin(pin), rust::Slice<const elea::bridge::Pin>(next.data(), next.size())));
 }
 
 void PhotoLibrary::setAlbumOrder(const QString &albumId, AlbumOrder order)
@@ -1362,6 +1422,8 @@ QString PhotoLibrary::describe(Problem problem)
         return tr("These settings do not fit the photo.");
     case Problem::TooManyPresets:
         return tr("You have as many presets as there may be. Delete some in the web app first.");
+    case Problem::TooManyPins:
+        return tr("There are 100 pins already. Unpin something first.");
     case Problem::ImplausibleTime:
         return tr("Choose a time between 1800 and tomorrow.");
     case Problem::NoCaptureTime:
@@ -1416,6 +1478,7 @@ void PhotoLibrary::deliver(elea::bridge::EventKind kind, elea::bridge::ErrorKind
         emit changed();
         readPeople();
         readCollections();
+        readPins();
         // What the notices show of the trash follows the store.
         readNotices();
         break;

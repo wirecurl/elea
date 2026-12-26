@@ -93,6 +93,12 @@ class PhotoLibrary : public QObject
     Q_PROPERTY(bool collectionsComplete READ collectionsComplete NOTIFY collectionsChanged)
     // Whether the server recognises what photos show, as far as it has told.
     Q_PROPERTY(bool recognises READ recognises NOTIFY recognisesChanged)
+    // [{kind, id}] of what the user pinned to the top of the collections, a PinKind each, in their order; id is the key of
+    // a collection, the id of an album or a person or the city of a place, and else empty. Also of what the library shows
+    // nothing of, such as an album that is no longer shared.
+    Q_PROPERTY(QVariantList pins READ pins NOTIFY pinsChanged)
+    // Whether there is anything to pin with, which an older server has not.
+    Q_PROPERTY(bool offersPins READ offersPins NOTIFY pinsChanged)
     // Every collection there is, as [{value, label, recognised}]; those with recognised need a server that does.
     Q_PROPERTY(QVariantList collectionChoices READ collectionChoices CONSTANT)
     // [{city, name, country, cityNames, areaNames, count, cover}], the most photographed first: `city` tells a place
@@ -161,6 +167,7 @@ public:
         LaterEdit,
         InvalidEdit,
         TooManyPresets,
+        TooManyPins,
         ImplausibleTime,
         NoCaptureTime,
         Unsupported,
@@ -201,6 +208,10 @@ public:
     enum class CollectionGroup { ForYou, Content, MediaTypes };
     Q_ENUM(CollectionGroup)
 
+    // What can be pinned; Places is the page of all of them.
+    enum class PinKind { Favorites, Places, Collection, Album, Person, Place };
+    Q_ENUM(PinKind)
+
     // What a server recognises in a photo and the user can correct.
     enum class Content { Document, Receipt, Handwriting, Illustration };
     Q_ENUM(Content)
@@ -226,6 +237,8 @@ public:
     QVariant reportEdited(const elea::bridge::PhotosEdited &edited);
     // What the library answered about the collections.
     void setCollections(const elea::bridge::Collections &collections);
+    // The same of the pins.
+    void setPins(const elea::bridge::Pins &pins);
     // The same for photos of an album; filed() tells what came of it.
     void reportFiled(const QString &albumId, bool added, const elea::bridge::AlbumChanged &changed);
 
@@ -261,6 +274,8 @@ public:
     Collections collectionsState() const;
     bool collectionsComplete() const;
     bool recognises() const;
+    QVariantList pins() const;
+    bool offersPins() const;
     static QVariantList collectionChoices();
     QVariantList places() const;
     QVariantList memories() const;
@@ -331,6 +346,10 @@ public:
     // Has an album of the user's shown by the asset, or by the one the server picks when the key is negative. Whether
     // that could be queued; when not, changeFailed() says why. Elea only.
     Q_INVOKABLE bool setAlbumCover(const QString &albumId, qint64 key);
+    // A pin is one as in pins. Pins it after all others, or takes it away.
+    Q_INVOKABLE void setPinned(const QVariantMap &pin, bool pinned);
+    // Right before another one, or to the end when that is empty.
+    Q_INVOKABLE void movePin(const QVariantMap &pin, const QVariantMap &before);
     // On this computer alone; for the albums of an Elea account.
     Q_INVOKABLE void setAlbumOrder(const QString &albumId, PhotoLibrary::AlbumOrder order);
     Q_INVOKABLE void setDescription(qint64 key, const QString &description);
@@ -382,6 +401,7 @@ signals:
     void memoriesChanged();
     void peopleChanged();
     void collectionsChanged();
+    void pinsChanged();
     void recognisesChanged();
     void accountChanged();
     void signingInChanged();
@@ -429,6 +449,7 @@ private:
     void readQueue();
     void readPeople();
     void readCollections();
+    void readPins();
     void readNotices();
     // Runs a call about notices on the workers, then reads them again; done runs when it succeeded.
     void saveNotices(std::function<elea::bridge::Outcome()> call, std::function<void()> done = [] {});
@@ -455,6 +476,8 @@ private:
     Collections m_collectionsState = Collections::Unread;
     bool m_collectionsComplete = false;
     bool m_recognises = false;
+    QVariantList m_pins;
+    bool m_offersPins = false;
     bool m_readingCollections = false;
     bool m_collectionsStale = false;
     QVariantList m_notices;

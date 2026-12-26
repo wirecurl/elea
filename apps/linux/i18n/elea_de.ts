@@ -899,6 +899,44 @@
         </translation>
     </message>
     <message>
+        <source>Pinned</source>
+        <translation>Angeheftet</translation>
+    </message>
+    <message>
+        <source>Favorites</source>
+        <translation>Favoriten</translation>
+    </message>
+    <message>
+        <source>Places</source>
+        <translation>Orte</translation>
+    </message>
+    <message numerus="yes">
+        <source>%Ln place(s)</source>
+        <translation>
+            <numerusform>%Ln Ort</numerusform>
+            <numerusform>%Ln Orte</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Unnamed</source>
+        <translation>Ohne Namen</translation>
+    </message>
+    <message numerus="yes">
+        <source>%Ln photo(s)</source>
+        <translation>
+            <numerusform>%Ln Foto</numerusform>
+            <numerusform>%Ln Fotos</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Move forward</source>
+        <translation>Nach vorn</translation>
+    </message>
+    <message>
+        <source>Move back</source>
+        <translation>Nach hinten</translation>
+    </message>
+    <message>
         <source>Putting the collections together</source>
         <translation>Sammlungen werden zusammengestellt</translation>
     </message>
@@ -3750,6 +3788,10 @@
         <translation>Mehr Presets gehen nicht. Lösche zuerst einige in der Web-App.</translation>
     </message>
     <message>
+        <source>There are 100 pins already. Unpin something first.</source>
+        <translation>Es sind schon 100 Dinge angeheftet. Löse zuerst eines davon.</translation>
+    </message>
+    <message>
         <source>Choose a time between 1800 and tomorrow.</source>
         <translation>Wähle eine Zeit zwischen 1800 und morgen.</translation>
     </message>
@@ -3827,10 +3869,32 @@
     </message>
 </context>
 <context>
+    <name>PinButton</name>
+    <message>
+        <source>Unpin</source>
+        <translation>Nicht mehr anheften</translation>
+    </message>
+    <message>
+        <source>Pin to collections</source>
+        <translation>An Sammlungen anheften</translation>
+    </message>
+</context>
+<context>
     <name>PinMap</name>
     <message>
         <source>Map for the pin. Click where it was taken, or move the map with the arrow keys, zoom with plus and minus, and put the pin in the middle with Enter.</source>
         <translation>Karte für die Nadel. Klicke auf den Aufnahmeort oder verschiebe die Karte mit den Pfeiltasten, zoome mit Plus und Minus und setze die Nadel mit der Eingabetaste in die Mitte.</translation>
+    </message>
+</context>
+<context>
+    <name>PinMenuItem</name>
+    <message>
+        <source>Unpin</source>
+        <translation>Nicht mehr anheften</translation>
+    </message>
+    <message>
+        <source>Pin to collections</source>
+        <translation>An Sammlungen anheften</translation>
     </message>
 </context>
 <context>

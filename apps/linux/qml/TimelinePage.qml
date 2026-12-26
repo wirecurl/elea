@@ -1337,6 +1337,19 @@ LibraryPage {
                 tip: qsTr("Links")
                 onClicked: albumActions.askLinks(root.album)
             }
+            PinButton {
+                objectName: "pinButton"
+                // An album and a person have it in their menu.
+                pin: {
+                    const kinds = {
+                        [Assets.Favorites]: Library.PinKind.Favorites,
+                        [Assets.Collection]: Library.PinKind.Collection,
+                        [Assets.Place]: Library.PinKind.Place
+                    }
+                    const kind = picked.active ? undefined : kinds[root.scope]
+                    return kind === undefined ? null : { kind, id: root.scopeId }
+                }
+            }
             IconButton {
                 objectName: "selectButton"
                 height: 36

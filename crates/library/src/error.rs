@@ -45,6 +45,8 @@ pub enum Error {
     UnknownNotice,
     #[error("the picture is not kept on this computer")]
     NotKept,
+    #[error("the server has yet to say which place this is")]
+    UnknownPlace,
     #[error("the user has no profile picture")]
     NoPicture,
     #[error("the face is not there any more")]
@@ -107,6 +109,8 @@ pub enum ErrorKind {
     InvalidEdit,
     /// The user has as many presets as there may be.
     TooManyPresets,
+    /// The user has as many pins as there may be.
+    TooManyPins,
     /// The user is not in a shared library, or not any more.
     NotMember,
     /// The server has a shared library, which the user is not in; there is at most one.
@@ -192,7 +196,7 @@ impl Error {
             Self::Elea(error) => match error.code() {
                 Some(code::INVALID_CREDENTIALS) => ErrorKind::InvalidCredentials,
                 Some(code::TOO_MANY_ATTEMPTS) => ErrorKind::TooManyAttempts,
-                Some(code::ASSETS_NOT_FOUND) => ErrorKind::AssetsGone,
+                Some(code::ASSETS_NOT_FOUND | code::PLACE_NOT_FOUND) => ErrorKind::AssetsGone,
                 Some(code::ASSET_TRASHED) => ErrorKind::AssetTrashed,
                 Some(code::ASSET_NOT_STACKED) => ErrorKind::NotStacked,
                 Some(code::DELETE_FORBIDDEN) => ErrorKind::NotContributor,
@@ -200,6 +204,7 @@ impl Error {
                 Some(code::NOT_A_PHOTO) => ErrorKind::NotAPhoto,
                 Some(code::INVALID_EDIT) => ErrorKind::InvalidEdit,
                 Some(code::TOO_MANY_PRESETS) => ErrorKind::TooManyPresets,
+                Some(code::TOO_MANY_PINS) => ErrorKind::TooManyPins,
                 Some(code::NOT_A_MEMBER | code::SHARED_LIBRARY_NOT_FOUND) => ErrorKind::NotMember,
                 Some(code::SHARED_LIBRARY_EXISTS) => ErrorKind::SharedLibraryExists,
                 Some(code::ALREADY_MEMBER) => ErrorKind::AlreadyMember,
@@ -348,6 +353,8 @@ mod tests {
         assert_eq!(api(409, code::NOT_A_PHOTO).kind(), ErrorKind::NotAPhoto);
         assert_eq!(api(400, code::INVALID_EDIT).kind(), ErrorKind::InvalidEdit);
         assert_eq!(api(409, code::TOO_MANY_PRESETS).kind(), ErrorKind::TooManyPresets);
+        assert_eq!(api(409, code::TOO_MANY_PINS).kind(), ErrorKind::TooManyPins);
+        assert_eq!(api(404, code::PLACE_NOT_FOUND).kind(), ErrorKind::AssetsGone);
         assert_eq!(api(404, code::EDIT_NOT_FOUND).kind(), ErrorKind::UndoGone);
         assert_eq!(api(404, code::PHOTO_EDIT_NOT_FOUND).kind(), ErrorKind::UndoGone);
         assert_eq!(api(404, code::ALBUM_CHANGE_NOT_FOUND).kind(), ErrorKind::UndoGone);

@@ -22,6 +22,7 @@ mod media;
 mod members;
 mod model;
 mod people;
+mod pins;
 mod proxy;
 mod runtime;
 mod stay;
@@ -68,9 +69,9 @@ pub use model::{
     AlbumSummary, Alert, AlertSubject, AlikePeople, AssetOrigin, AssetRow, CaptureTimes, CityNames, CollectionSummary,
     Collections, Corrected, Correction, Details, Face, FaceChoice, FacePerson, FaceSuggestion, Found, FoundPlace,
     Household, ImageSize, Invitation, LibraryFilter, Member, MemoryKind, MemorySummary, Moment, Moved, NewAlbumLink,
-    Notice, Notices, PeopleStatus, PeopleSuggestions, Person, PersonSummary, PhotoFaces, PhotoSearch, PlaceSummary,
-    Queue, Rendition, RulePlace, Scope, ServerKind, SharedAlbum, SharedLibrary, SharingRule, Shortage, StackMember,
-    SuggestedFaces, Whereabouts, Whose, collection_key, collection_with, flags,
+    Notice, Notices, PeopleStatus, PeopleSuggestions, Person, PersonSummary, PhotoFaces, PhotoSearch, Pin,
+    PlaceSummary, Queue, Rendition, RulePlace, Scope, ServerKind, SharedAlbum, SharedLibrary, SharingRule, Shortage,
+    StackMember, SuggestedFaces, Whereabouts, Whose, collection_key, collection_with, flags,
 };
 
 pub use people::PeopleUndo;
@@ -1168,6 +1169,7 @@ fn refresh(inner: &Arc<Inner>) -> Option<u64> {
                     let (notices, sharing, presets) =
                         tokio::try_join!(elea::notices::fetch(client), elea::sharing::fetch(client), client.presets())?;
                     inner.fetch_albums(&session).await?;
+                    inner.fetch_pins(client, &session).await?;
                     elea::sync::run(client, &inner.store, stay, begun, elea::sync::PAGE_ROWS).await?;
                     stay.keep(|| inner.keep_presets(asked, &presets)).transpose()?;
                     keep_sharing(&inner, stay, epoch, sharing);

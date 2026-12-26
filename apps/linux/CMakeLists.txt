@@ -105,7 +105,9 @@ qt_add_qml_module(eleaui
         qml/PlacesMap.qml
         qml/TileMap.qml
         qml/MapCredit.qml
+        qml/PinButton.qml
         qml/PinMap.qml
+        qml/PinMenuItem.qml
         qml/RoundedImage.qml
         qml/MemoriesPage.qml
         qml/PeriodsView.qml
@@ -231,7 +233,7 @@ qt_add_qml_module(eleaui
         qml/NoticesButton.qml
     RESOURCES
         icons/album.svg icons/archive.svg icons/back.svg icons/clock.svg icons/heart.svg icons/info.svg icons/link.svg icons/map.svg
-        icons/minus.svg icons/next.svg icons/pause.svg icons/people.svg icons/photos.svg icons/pin.svg icons/play.svg icons/plus.svg icons/previous.svg
+        icons/minus.svg icons/next.svg icons/pause.svg icons/people.svg icons/photos.svg icons/pin.svg icons/pin-off.svg icons/play.svg icons/plus.svg icons/previous.svg
         icons/slideshow.svg icons/sound.svg icons/sparkle.svg icons/stack.svg icons/trash.svg icons/video.svg
         icons/muted.svg icons/search.svg icons/export.svg icons/live.svg icons/bell.svg icons/collections.svg
         icons/check.svg icons/close.svg icons/more.svg icons/names.svg icons/person-add.svg

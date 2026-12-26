@@ -403,10 +403,10 @@ fn put_asset(
                 server_is_favorite, server_visibility, server_is_trashed, geometry_id, server_ratio, edit, server_edit,
                 drawn_edit, rendering_id, edit_state, file_width, file_height, file_thumbhash, made, file_id,
                 untouched_id, untouched_type, region, city_de, region_de, traits, server_traits, own_edit_at,
-                server_own_edit_at, key)
+                server_own_edit_at, place_id, key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
                 ?15, ?22, ?23, ?11, ?12, ?13, ?24, ?25, ?26, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33,
-                ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?40, ?41, ?41,
+                ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?40, ?41, ?41, ?42,
                 IFNULL((SELECT key FROM departed WHERE id = ?1 AND key NOT IN (SELECT key FROM assets)), {FIRST_KEY}))
              ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, taken_at = excluded.taken_at,
                 utc_offset = excluded.utc_offset, uploaded_at = excluded.uploaded_at, ratio = excluded.ratio,
@@ -428,7 +428,7 @@ fn put_asset(
                 file_id = excluded.file_id, untouched_id = excluded.untouched_id, untouched_type = excluded.untouched_type,
                 region = excluded.region, city_de = excluded.city_de, region_de = excluded.region_de,
                 traits = excluded.traits, server_traits = excluded.server_traits, own_edit_at = excluded.own_edit_at,
-                server_own_edit_at = excluded.server_own_edit_at",
+                server_own_edit_at = excluded.server_own_edit_at, place_id = excluded.place_id",
         ))?
         .execute(params![
             id,
@@ -472,6 +472,7 @@ fn put_asset(
             german.map(|names| &names.region),
             is_told.then(|| Trait::of(asset)),
             asset.own_edit_at.map(OffsetDateTime::unix_timestamp),
+            place.map(|place| place.id),
         ])?;
     put_resources(transaction, &id, &asset.resources)
 }

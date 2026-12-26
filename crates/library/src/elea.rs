@@ -35,6 +35,8 @@ mod content_tests;
 pub(crate) mod events;
 pub(crate) mod notices;
 #[cfg(test)]
+mod pin_tests;
+#[cfg(test)]
 mod server_tests;
 pub(crate) mod sharing;
 pub(crate) mod sync;
@@ -76,6 +78,8 @@ pub(crate) mod code {
     pub const PHOTOS_NOT_READY: &str = "photos_not_ready";
     pub const PHOTOS_CHANGED: &str = "photos_changed";
     pub const TOO_MANY_PRESETS: &str = "too_many_presets";
+    pub const TOO_MANY_PINS: &str = "too_many_pins";
+    pub const PLACE_NOT_FOUND: &str = "place_not_found";
     pub const PHOTO_EDIT_NOT_FOUND: &str = "photo_edit_not_found";
     pub const EDIT_NOT_FOUND: &str = "edit_not_found";
     pub const CORRECTION_NOT_FOUND: &str = "correction_not_found";
@@ -496,6 +500,12 @@ impl Client {
     /// The user's albums and those shared with them.
     pub async fn albums(&self) -> Result<Vec<Album>> {
         json(self.send(self.request(Method::GET, "albums")).await?).await
+    }
+
+    /// What the user pinned to the top of their collections, as it is sent, since a later version may know more to pin;
+    /// `None` from a server that knows no pins.
+    pub async fn pins(&self) -> Result<Option<Vec<Value>>> {
+        json_unless_missing(self.send(self.request(Method::GET, "pins")).await).await
     }
 
     /// Whom an album is shared with.

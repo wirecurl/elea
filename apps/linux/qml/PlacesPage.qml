@@ -26,6 +26,10 @@ CollectionPage {
             current: settings.map ? 0 : 1
             onChosen: value => settings.map = value === 0
         },
+        PinButton {
+            anchors.verticalCenter: parent.verticalCenter
+            pin: ({ kind: Library.PinKind.Places, id: "" })
+        },
         LibraryFilterButton {
             anchors.verticalCenter: parent.verticalCenter
             following: true
@@ -61,6 +65,18 @@ CollectionPage {
         caption: place.modelData.name
         detail: [place.modelData.country, qsTr("%Ln item(s)", "", place.modelData.count)].filter(part => part !== "").join("  ·  ")
         onClicked: root.opened(Assets.Place, place.modelData.city, place.modelData.name)
+        onMenuRequested: position => {
+            if (!Library.offersPins)
+                return
+            menuItem.pin = { kind: Library.PinKind.Place, id: place.modelData.city }
+            menu.popup(place, position)
+        }
+    }
+
+    AppMenu {
+        id: menu
+
+        PinMenuItem { id: menuItem }
     }
 
     // An Elea server names places from GeoNames, whose licence asks for credit.

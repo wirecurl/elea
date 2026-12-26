@@ -31,6 +31,16 @@ elea::bridge::Collections collections(CollectionsState state, const QStringList 
 
 const QStringList kEvery{u"recentlyAdded"_s, u"recentlyEdited"_s, u"takenByMe"_s, u"videos"_s,      u"livePhotos"_s,
                          u"selfies"_s,       u"panoramas"_s,      u"bursts"_s,    u"screenshots"_s, u"raw"_s};
+using elea::bridge::PinKind;
+
+elea::bridge::Pins pins(const QList<std::pair<PinKind, QString>> &all)
+{
+    elea::bridge::Pins pins{true, {}};
+    for (const auto &[kind, id] : all)
+        pins.all.push_back({kind, rust::String(id.toStdString())});
+    return pins;
+}
+
 const QStringList kContents{u"documents"_s, u"receipts"_s, u"handwriting"_s, u"illustrations"_s, u"qrCodes"_s};
 
 } // namespace
@@ -173,6 +183,78 @@ private slots:
         QTRY_COMPARE(focused(), u"RAW"_s);
     }
 
+    void showsPinsAboveAsFarAsTheLibraryKnowsThem()
+    {
+        open(u"CollectionsPage { backTitle: 'Albums' }"_s);
+        m_library->setCollections(collections(CollectionsState::Known, {u"raw"_s}));
+        QTRY_COMPARE(captions(), QStringList{u"RAW"_s});
+        QVERIFY2(!texts().contains(u"Pinned"_s), "for whoever pins nothing");
+        m_library->setPins(pins({{PinKind::Collection, u"raw"_s}, {PinKind::Album, u"gone"_s}, {PinKind::Person, u"gone"_s},
+                                 {PinKind::Favorites, {}}, {PinKind::Place, u"Nowhere"_s}, {PinKind::Collection, u"videos"_s},
+                                 {PinKind::Places, {}}}));
+        QTRY_COMPARE(captions(), QStringList({u"RAW"_s, u"Favorites"_s, u"Videos"_s, u"Places"_s, u"RAW"_s}));
+        QVERIFY(texts().contains(u"Pinned"_s));
+        QVERIFY2(texts().contains(u"0 item(s)"_s), "of the videos there are none");
+
+        QSignalSpy opened(m_page.get(), SIGNAL(opened(int, QString, QString)));
+        QSignalSpy places(m_page.get(), SIGNAL(placesRequested()));
+        press(u"Videos"_s);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(opened.takeFirst().mid(1), QVariantList({u"videos"_s, u"Videos"_s}));
+        press(u"Places"_s);
+        QCOMPARE(places.count(), 1);
+        QCOMPARE(opened.count(), 0);
+    }
+
+    void movesAndUnpinsFromTheMenu()
+    {
+        open(u"CollectionsPage { backTitle: 'Albums' }"_s);
+        m_library->setCollections(collections(CollectionsState::Known, {u"raw"_s, u"selfies"_s}));
+        QTRY_COMPARE(captions().size(), 2);
+        m_page->forceActiveFocus();
+        QTest::keyClick(m_window.get(), Qt::Key_F10, Qt::ShiftModifier);
+        QVERIFY2(!menu()->property("visible").toBool(), "an older server has no pins");
+
+        m_library->setPins(pins({{PinKind::Favorites, {}}, {PinKind::Collection, u"videos"_s}, {PinKind::Places, {}}}));
+        QTRY_COMPARE(captions().size(), 5);
+        const auto offered = [this](const QString &card) {
+            menu()->setProperty("visible", false);
+            press(card, Qt::RightButton);
+            QStringList found;
+            for (const QString &name : {u"Move forward"_s, u"Move back"_s, u"Unpin"_s, u"Pin to collections"_s}) {
+                if (texts().contains(name))
+                    found.append(name);
+            }
+            return found;
+        };
+        QTRY_COMPARE(offered(u"Favorites"_s), QStringList({u"Move back"_s, u"Unpin"_s}));
+        QTRY_COMPARE(offered(u"Videos"_s), QStringList({u"Move forward"_s, u"Move back"_s, u"Unpin"_s}));
+        QTRY_COMPARE(offered(u"Places"_s), QStringList({u"Move forward"_s, u"Unpin"_s}));
+        QTRY_COMPARE(offered(u"Selfies"_s), QStringList{u"Pin to collections"_s});
+
+        // Nobody is signed in here, which the library says of every change it is asked for.
+        QSignalSpy refused(m_library.get(), &PhotoLibrary::changeFailed);
+        for (const QString &name : {u"Move back"_s, u"Unpin"_s}) {
+            QTRY_VERIFY(offered(u"Favorites"_s).contains(name));
+            press(name);
+            QTRY_COMPARE(refused.count(), 1);
+            QCOMPARE(refused.takeFirst()[0].value<PhotoLibrary::Problem>(), PhotoLibrary::Problem::Other);
+        }
+
+        QTRY_VERIFY(offered(u"Videos"_s).contains(u"Move back"_s));
+        press(u"Move back"_s);
+        m_library->setPins(pins({{PinKind::Favorites, {}}, {PinKind::Places, {}}, {PinKind::Collection, u"videos"_s}}));
+        QTRY_COMPARE(captions().value(2), u"Videos"_s);
+        QTRY_COMPARE(focused(), u"Videos"_s);
+        m_library->setPins(pins({{PinKind::Favorites, {}}, {PinKind::Collection, u"videos"_s}, {PinKind::Places, {}}}));
+        QTRY_COMPARE(captions().value(1), u"Videos"_s);
+        QTRY_VERIFY(offered(u"Videos"_s).contains(u"Unpin"_s));
+        press(u"Unpin"_s);
+        m_library->setPins(pins({{PinKind::Favorites, {}}, {PinKind::Places, {}}}));
+        QTRY_COMPARE(captions().size(), 4);
+        QTRY_COMPARE(focused(), u"Places"_s);
+    }
+
     void leadsThereFromTheAlbums()
     {
         open(u"AlbumsPage { onElea: true }"_s);
@@ -299,7 +381,9 @@ private:
         return found;
     }
 
-    void press(const QString &name)
+    QObject *menu() const { return m_page->findChild<QObject *>(u"pinMenu"_s); }
+
+    void press(const QString &name, Qt::MouseButton button = Qt::LeftButton)
     {
         QTest::qWait(50);
         for (QQuickItem *item : visibleItems()) {
@@ -307,7 +391,7 @@ private:
                 && (item->property("text").toString() == name || item->property("tip").toString() == name
                     || item->property("caption").toString() == name)) {
                 const QPointF centre = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
-                QTest::mouseClick(m_window.get(), Qt::LeftButton, {}, centre.toPoint());
+                QTest::mouseClick(m_window.get(), button, {}, centre.toPoint());
                 return;
             }
         }

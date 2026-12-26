@@ -79,6 +79,19 @@ pub enum Scope {
     Notice(String),
 }
 
+/// What a user can have at the top of their collections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pin {
+    Favorites,
+    /// The page of all places.
+    Places,
+    Collection(PhotoCollection),
+    Album(String),
+    Person(String),
+    /// By its city, as in [`Scope::Place`].
+    Place(String),
+}
+
 /// The key a collection has on the server.
 #[must_use]
 pub fn collection_key(collection: PhotoCollection) -> String {

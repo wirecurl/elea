@@ -117,7 +117,7 @@ impl Library {
     }
 
     fn change_in_album(&self, album: &str, keys: &[i64], adds: bool) -> Result<AlbumChanged> {
-        self.queue_in_album(|kind| {
+        self.queue_through(|kind| {
             let most = if kind == ServerKind::Elea { MAX_COMMAND_ASSETS } else { usize::MAX };
             let undo = self.inner.store.enqueue_in_album(album, keys, adds, most)?;
             if undo.is_empty() {
@@ -131,7 +131,7 @@ impl Library {
     }
 
     fn change_album(&self, change: Change) -> Result<()> {
-        self.queue_in_album(|kind| match kind {
+        self.queue_through(|kind| match kind {
             ServerKind::Elea => self.inner.store.enqueue(&[change]),
             ServerKind::Immich => Err(Error::Unsupported),
         })
@@ -141,7 +141,7 @@ impl Library {
     pub fn undo_in_album(&self, undo: &str) -> Result<()> {
         // Made by this library a moment ago, so one it cannot read is none.
         let undo: Vec<AlbumUndo> = serde_json::from_str(undo).map_err(|_| Error::Unsupported)?;
-        self.queue_in_album(|kind| {
+        self.queue_through(|kind| {
             let change = match kind {
                 ServerKind::Elea => Change::UndoInAlbum,
                 // Immich knows no undo.
@@ -153,13 +153,14 @@ impl Library {
 
     /// Has an album of the user's shown by the asset with this key, or by the one the server picks. Elea only.
     pub fn set_album_cover(&self, album: &str, key: Option<i64>) -> Result<()> {
-        self.queue_in_album(|kind| match kind {
+        self.queue_through(|kind| match kind {
             ServerKind::Elea => self.inner.store.enqueue_cover(album, key),
             ServerKind::Immich => Err(Error::Unsupported),
         })
     }
 
-    fn queue_in_album<T>(&self, queue: impl FnOnce(ServerKind) -> Result<T>) -> Result<T> {
+    /// Queues something that the store then shows, unless the account may change nothing.
+    pub(crate) fn queue_through<T>(&self, queue: impl FnOnce(ServerKind) -> Result<T>) -> Result<T> {
         let session = self.session().ok_or(Error::SignedOut)?;
         if session.file.read_only {
             return Err(elea_immich::Error::ReadOnly.into());

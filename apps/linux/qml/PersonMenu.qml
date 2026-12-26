@@ -24,6 +24,10 @@ AppMenu {
         text: qsTr("Choose cover photo…")
         onTriggered: root.actions.askCover(root.person)
     }
+    PinMenuItem {
+        visible: Library.offersPins && root.person?.hidden === false
+        pin: ({ kind: Library.PinKind.Person, id: root.person?.id ?? "" })
+    }
     AppMenuSeparator {}
     AppMenuItem {
         visible: (root.person?.name ?? "") !== ""

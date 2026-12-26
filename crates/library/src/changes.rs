@@ -18,10 +18,12 @@ use crate::store::{Collection, NOT_SYNCED, show_content};
 mod edits;
 mod frames;
 mod people;
+mod pins;
 
 pub(crate) use edits::{EditChange, EditRequest, EditUndo, EditedPhoto};
 pub(crate) use frames::{FACE_COLUMNS, read_place};
 pub(crate) use people::{Answered, Faces, PeopleChange};
+pub(crate) use pins::{ListedPin, PinChange};
 
 /// One change to the library, naming assets by their server id.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ pub(crate) enum Change {
     },
     People(PeopleChange),
     Edit(EditChange),
+    Pin(PinChange),
 }
 
 /// What a change of an album did, so it can be taken back.
@@ -176,7 +179,7 @@ impl Undo {
              VALUES ((SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM assets WHERE key = ?1)), ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28,
                 ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46,
-                ?47, ?48, ?49)"
+                ?47, ?48, ?49, ?50)"
         ))?;
         for row in &self.removed {
             insert.execute(params![
@@ -231,6 +234,7 @@ impl Undo {
                 row.server_own_edit_at,
                 // Queued before anybody could correct them.
                 row.server_traits.or(row.traits),
+                row.place_id,
             ])?;
         }
         Ok(())
@@ -325,6 +329,8 @@ struct StoredAsset {
     server_own_edit_at: Option<i64>,
     #[serde(default)]
     server_traits: Option<u32>,
+    #[serde(default)]
+    place_id: Option<u32>,
 }
 
 fn dated() -> bool {
@@ -336,7 +342,7 @@ const ASSET_COLUMNS: &str = "key, id, owner_id, taken_at, utc_offset, uploaded_a
     stack_id, primary_resource_id, server_library_id, is_dated, taken_nanos, server_is_favorite, server_visibility,
     server_is_trashed, geometry_id, server_ratio, edit, server_edit, drawn_edit, rendering_id, edit_state, file_width,
     file_height, file_thumbhash, made, file_id, untouched_id, untouched_type, region, city_de, region_de,
-    traits, own_edit_at, server_own_edit_at, server_traits";
+    traits, own_edit_at, server_own_edit_at, server_traits, place_id";
 
 impl Change {
     /// Whether the change names no asset, so there is nothing to do.
@@ -359,7 +365,8 @@ impl Change {
             | Self::Describe { .. }
             | Self::KeyPhoto { .. }
             | Self::People(_)
-            | Self::Edit(_) => false,
+            | Self::Edit(_)
+            | Self::Pin(_) => false,
         }
     }
 
@@ -378,7 +385,7 @@ impl Change {
     }
 
     /// The change for the others when `gone` names some of its assets. `None` when it names none or all of them, and for
-    /// what is about a single asset, an album as such, a person or an undo.
+    /// what is about a single asset, an album as such, a person, a pin or an undo.
     pub fn without(&self, gone: &[Uuid]) -> Option<Self> {
         let mut change = self.clone();
         let (named, left) = change.leave_out(gone)?;
@@ -429,7 +436,8 @@ impl Change {
             | Self::Describe { .. }
             | Self::KeyPhoto { .. }
             | Self::People(_)
-            | Self::Edit(_) => None,
+            | Self::Edit(_)
+            | Self::Pin(_) => None,
         }
     }
 
@@ -466,7 +474,8 @@ impl Change {
             | Self::AlbumCover { .. }
             | Self::Describe { .. }
             | Self::KeyPhoto { .. }
-            | Self::Edit(_)) => vec![single],
+            | Self::Edit(_)
+            | Self::Pin(_)) => vec![single],
         }
     }
 
@@ -524,6 +533,7 @@ impl Change {
             }
             Self::People(change) => change.command()?,
             Self::Edit(change) => return change.request(id, editing),
+            Self::Pin(change) => change.command(),
         };
         Some(Request::Command(CommandRequest { id, command }))
     }
@@ -552,7 +562,7 @@ impl Change {
                 client.update_assets(std::slice::from_ref(id), &changes).await
             }
             // Immich has one library per user, and neither its stacks nor its faces are synced. Nor are its edits, and
-            // it does not tell what a photo shows.
+            // it does not tell what a photo shows or know pins.
             Self::CreateAlbum { .. }
             | Self::RenameAlbum { .. }
             | Self::DeleteAlbum { .. }
@@ -562,7 +572,8 @@ impl Change {
             | Self::KeyPhoto { .. }
             | Self::Content { .. }
             | Self::People(_)
-            | Self::Edit(_) => return Err(Error::Unsupported),
+            | Self::Edit(_)
+            | Self::Pin(_) => return Err(Error::Unsupported),
         };
         Ok(sent?)
     }
@@ -623,13 +634,14 @@ impl Change {
                 let sql = "UPDATE online_entries SET is_shown = 0 WHERE asset_id = ?1 AND album_id = ?2";
                 each(transaction, sql, ids, |run, id| run.execute([id, album]))?;
             }
-            // The description lives on the server; details show the pending one meanwhile, and the list of albums what is
-            // on its way.
+            // The description lives on the server; details show the pending one meanwhile, and the lists of albums and
+            // pins what is on its way.
             Self::Describe { .. }
             | Self::CreateAlbum { .. }
             | Self::RenameAlbum { .. }
             | Self::DeleteAlbum { .. }
-            | Self::AlbumCover { .. } => {}
+            | Self::AlbumCover { .. }
+            | Self::Pin(_) => {}
             Self::Move { ids, shared } => {
                 let kind = if *shared { "shared" } else { "personal" };
                 let library: Option<String> = transaction
@@ -780,6 +792,7 @@ fn read_asset(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredAsset> {
         own_edit_at: row.get(46)?,
         server_own_edit_at: row.get(47)?,
         server_traits: row.get(48)?,
+        place_id: row.get(49)?,
     })
 }
 

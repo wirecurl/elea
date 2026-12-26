@@ -46,6 +46,9 @@ AppMenu {
         text: qsTr("Links…")
         onTriggered: root.actions.askLinks(root.album)
     }
+    PinMenuItem {
+        pin: ({ kind: Library.PinKind.Album, id: root.album?.id ?? "" })
+    }
     AppMenuItem {
         visible: root.album?.own === false
         iconName: "leave"

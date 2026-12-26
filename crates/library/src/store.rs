@@ -26,6 +26,7 @@ mod entries;
 mod memories;
 mod mirror;
 mod people;
+mod pins;
 mod stacks;
 
 pub(crate) use contents::{Said, show_content};
@@ -504,6 +505,17 @@ const MIGRATIONS: &[&str] = &[
     DELETE FROM resync_seen;
     UPDATE sync_state SET cursor = NULL, resyncing = 1 WHERE cursor IS NOT NULL;
 ",
+    r"
+    -- What the user pinned, as JSON in the form of the API and without what is queued; no row when the server is not known
+    -- to have pins.
+    CREATE TABLE pins (list TEXT NOT NULL) STRICT;
+
+    -- The GeoNames id of the place, which is told apart by its city here. The next sync brings everything again for it.
+    ALTER TABLE assets ADD COLUMN place_id INTEGER;
+    CREATE INDEX assets_by_place ON assets (place_id) WHERE place_id IS NOT NULL;
+    DELETE FROM resync_seen;
+    UPDATE sync_state SET cursor = NULL, resyncing = 1 WHERE cursor IS NOT NULL;
+",
 ];
 
 /// The key of the first asset of an empty store, which [`Store::clear`] moves on; null for any other, which gets the
@@ -918,7 +930,7 @@ impl Store {
              DELETE FROM changes; DELETE FROM search_results; DELETE FROM memory_assets; DELETE FROM memories;
              DELETE FROM members; DELETE FROM faces; DELETE FROM dismissed_faces; DELETE FROM people;
              DELETE FROM albums; DELETE FROM album_orders; DELETE FROM online_albums; DELETE FROM assets;
-             DELETE FROM presets; DELETE FROM resources; DELETE FROM stacks; DELETE FROM libraries; DELETE FROM users;
+             DELETE FROM presets; DELETE FROM pins; DELETE FROM resources; DELETE FROM stacks; DELETE FROM libraries; DELETE FROM users;
              DELETE FROM resync_seen;
              UPDATE sync_state SET cursor = NULL, resyncing = 0, tells_collections = NULL, tells_contents = 0,
                 is_complete = 0;",
@@ -1932,7 +1944,7 @@ mod tests {
 
     #[test]
     fn syncs_from_the_start_again_after_learning_more_of_the_assets() {
-        for version in [5_u8, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21] {
+        for version in [5_u8, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22] {
             let directory = tempfile::tempdir().expect("temp dir");
             let path = directory.path().join("library.sqlite3");
             {
