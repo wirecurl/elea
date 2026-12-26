@@ -147,10 +147,13 @@ describe('a brush in the editor', () => {
     const { user } = renderApp('/photos/a')
     const editor = await openMasks(user)
     const layer = paper(editor)
+    // Later than 300 ms the second finger takes nothing back, and a busy machine may take that long.
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now())
     fireEvent.pointerDown(layer, finger(1, [0.4, 0.3]))
     fireEvent.pointerMove(layer, finger(1, [0.42, 0.3]))
     fireEvent.pointerDown(layer, finger(2, [0.6, 0.3]))
     fireEvent.lostPointerCapture(layer, finger(1, [0.42, 0.3]))
+    clock.mockRestore()
     fireEvent.pointerUp(layer, finger(1, [0.42, 0.3]))
     fireEvent.pointerUp(layer, finger(2, [0.6, 0.3]))
     expect(within(editor).getByRole('button', { name: m.edit_undo() }).getAttribute('aria-disabled')).toBe('true')

@@ -163,6 +163,8 @@ describe('zoom in the editor', () => {
     const move = within(editor).getByRole('slider', { name: m.edit_mask_move() })
     const place = () => [move.style.left, move.style.top].map((side) => Number.parseFloat(side) / widthOf(editor))
     const before = place()
+    // Later than 300 ms the second finger takes nothing back, and a busy machine may take that long.
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now())
     fireEvent.pointerDown(move, pointer(1, 400, 400, 'touch'))
     // A finger that only trembles moves nothing yet.
     fireEvent.pointerMove(move, pointer(1, 403, 400, 'touch'))
@@ -174,6 +176,7 @@ describe('zoom in the editor', () => {
     fireEvent.pointerMove(stage, pointer(2, 620, 400, 'touch'))
     expect(widthOf(editor)).toBe(2 * FITS)
     expect(place().map((part) => part.toFixed(6))).toEqual(before.map((part) => part.toFixed(6)))
+    clock.mockRestore()
     fireEvent.pointerUp(stage, pointer(1, 420, 400, 'touch'))
     fireEvent.pointerUp(stage, pointer(2, 620, 400, 'touch'))
     fireEvent.pointerDown(stage, pointer(3, 300, 400, 'touch'))
