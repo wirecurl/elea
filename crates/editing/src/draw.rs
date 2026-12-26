@@ -123,7 +123,7 @@ pub fn detail_map(picture: &Image, space: Space) -> DetailMap {
 #[must_use]
 pub fn brightness_map(picture: &Image, space: Space) -> BrightnessMap {
     let mut survey = BrightnessSurvey::new((picture.width, picture.height), space);
-    survey.add_8(&colors(&picture.pixels));
+    survey_brightness(&mut survey, &picture.pixels);
     survey.map()
 }
 
@@ -134,6 +134,11 @@ pub fn survey(survey: &mut Survey, pixels: &[u8]) {
 
 /// As [`survey`], for what is known of its detail.
 pub fn survey_detail(survey: &mut DetailSurvey, pixels: &[u8]) {
+    survey.add_8(&colors(pixels));
+}
+
+/// As [`survey`], for how bright it is around each place.
+pub fn survey_brightness(survey: &mut BrightnessSurvey, pixels: &[u8]) {
     survey.add_8(&colors(pixels));
 }
 

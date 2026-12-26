@@ -12,9 +12,9 @@
 
 use std::sync::Arc;
 
-use elea_protocol::{Adjustments, BrushStroke, Mask, MaskCircle, MaskGradient};
+use elea_protocol::{Adjustments, BrightnessRange, BrushStroke, Mask, MaskCircle, MaskGradient};
 
-use crate::brightness::{Range, SIDE};
+use crate::brightness::{BrightnessMap, Range, SIDE};
 use crate::cube::Cube;
 use crate::develop::{Develop, UnknownLook};
 use crate::grid::{cells_of, row_of, sides};
@@ -48,6 +48,12 @@ impl MaskLayer {
         Self { adjustments: mask.adjustments.on(photo), lut, coverage, range: mask.brightness.map(Range::from) }
     }
 
+    /// The table of the photo where all of the mask is.
+    #[must_use]
+    pub fn lut(&self) -> &Lut {
+        &self.lut
+    }
+
     /// Those of `masks` that change something, on a photo of `full` pixels with the light and colour `photo`, their tables
     /// with `steps` samples along each side. `imported` is the table of the look of `photo`.
     pub fn all(
@@ -71,8 +77,7 @@ impl Coverage {
     #[must_use]
     pub fn new(mask: &Mask, full: (u32, u32)) -> Self {
         let size = cells_of(sides(full), SIDE);
-        let long = f64::from(full.0.max(full.1));
-        let cell = [f64::from(full.0) / long / size.0 as f64, f64::from(full.1) / long / size.1 as f64];
+        let cell = cell_of(size, full);
         let place =
             |index: usize| [((index % size.0) as f64 + 0.5) * cell[0], ((index / size.0) as f64 + 0.5) * cell[1]];
         let count = size.0 * size.1;
@@ -84,8 +89,27 @@ impl Coverage {
         for stroke in &mask.strokes {
             paint(&mut parts, size, cell, stroke);
         }
-        let whole = |part: f64| if mask.inverted { 1.0 - part } else { part };
-        Self { size, cells: parts.into_iter().map(|part| (whole(part) * 255.0 + 0.5) as u8).collect() }
+        Self { size, cells: stored(parts, mask.inverted) }
+    }
+
+    /// With one more stroke of its mask, which is inverted or not, on the same photo: for showing a stroke while it is
+    /// drawn. Rounded once more, so not for what comes of it.
+    #[must_use]
+    pub fn with_stroke(&self, stroke: &BrushStroke, inverted: bool, full: (u32, u32)) -> Self {
+        let part = |cell: &u8| f64::from(if inverted { u8::MAX - cell } else { *cell }) / 255.0;
+        let mut parts: Vec<f64> = self.cells.iter().map(part).collect();
+        paint(&mut parts, self.size, cell_of(self.size, full), stroke);
+        Self { size: self.size, cells: stored(parts, inverted) }
+    }
+
+    /// With what a range leaves of each cell, to show where the mask is; `map` is that of the same photo.
+    #[must_use]
+    pub fn within(&self, range: BrightnessRange, map: &BrightnessMap) -> Self {
+        let range = Range::from(range);
+        let left = |(cell, brightness): (&u8, &u8)| {
+            (f32::from(*cell) * range.leaves(f32::from(*brightness) / 255.0) + 0.5) as u8
+        };
+        Self { size: self.size, cells: self.cells.iter().zip(map.brightness()).map(left).collect() }
     }
 
     /// How many cells there are across and down.
@@ -104,6 +128,17 @@ impl Coverage {
         let cells: &[[u8; 1]] = self.cells.as_chunks().0;
         row_of(cells, self.size, row, rows).into_iter().map(|[part]| part / 255.0).collect()
     }
+}
+
+/// How large each of so many cells of a photo is, in parts of its longer side.
+fn cell_of(size: (usize, usize), full: (u32, u32)) -> [f64; 2] {
+    let long = f64::from(full.0.max(full.1));
+    [f64::from(full.0) / long / size.0 as f64, f64::from(full.1) / long / size.1 as f64]
+}
+
+fn stored(parts: Vec<f64>, inverted: bool) -> Vec<u8> {
+    let whole = |part: f64| if inverted { 1.0 - part } else { part };
+    parts.into_iter().map(|part| (whole(part) * 255.0 + 0.5) as u8).collect()
 }
 
 fn smooth(value: f64) -> f64 {
@@ -227,6 +262,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::brightness::BrightnessSurvey;
 
     /// What a mask has at a place, 0 to 1, on a photo of these pixels.
     fn at(mask: Value, full: (u32, u32), [x, y]: [f64; 2]) -> f64 {
@@ -301,6 +337,41 @@ mod tests {
         });
         assert_near(at(erased.clone(), (1000, 800), [0.5, 0.05]), 0.0);
         assert_near(at(erased, (1000, 800), [0.8, 0.2]), 1.0);
+    }
+
+    #[test]
+    fn a_stroke_that_is_drawn_shows_as_it_will_be() {
+        let full = (1000, 800);
+        for inverted in [false, true] {
+            let mut mask: Mask = serde_json::from_value(json!({
+                "circle": { "centre": [0.4, 0.4], "radii": [0.2, 0.2], "feather": 60 }, "inverted": inverted,
+            }))
+            .expect("a mask");
+            let before = Coverage::new(&mask, full);
+            for erases in [false, true] {
+                let stroke = BrushStroke { radius: 0.1, softness: 50.0, erases, points: vec![[0.3, 0.4], [0.7, 0.5]] };
+                let shown = before.with_stroke(&stroke, inverted, full);
+                mask.strokes = vec![stroke];
+                let drawn = Coverage::new(&mask, full);
+                assert_ne!(drawn, before);
+                assert_eq!(shown.size(), drawn.size());
+                assert!(shown.cells().iter().zip(drawn.cells()).all(|(shown, drawn)| shown.abs_diff(*drawn) <= 1));
+            }
+        }
+    }
+
+    #[test]
+    fn a_range_leaves_the_cells_that_are_so_bright() {
+        let full = (400, 300);
+        let mut survey = BrightnessSurvey::new(full, Space::Srgb);
+        let pixel = |at: u32| if at % full.0 < 200 { [40, 40, 40] } else { [220, 220, 220] };
+        survey.add_8(&(0..full.0 * full.1).flat_map(pixel).collect::<Vec<u8>>());
+        let whole: Mask =
+            serde_json::from_value(json!({ "gradient": { "from": [2, 0], "to": [3, 0] } })).expect("a mask");
+        let coverage = Coverage::new(&whole, full);
+        let bright = coverage.within(BrightnessRange { low: 60.0, high: 100.0 }, &survey.map());
+        let row = &bright.cells()[150 * 400..151 * 400];
+        assert_eq!((row[20], row[380], coverage.cells()[20]), (0, 255, 255));
     }
 
     /// Even the hardest edge leaves no steps between cells as large as many pixels.

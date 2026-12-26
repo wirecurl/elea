@@ -1,13 +1,15 @@
 //! What an editor shows of a photo while its light and colour change.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::convert::Infallible;
+use std::sync::{Arc, OnceLock};
 
 use elea_color::{BrightnessMap, Coverage, DetailMap, LightMap, Lut, Maps, MaskLayer, Needs, Space};
-use elea_protocol::{Adjustments, MAX_AMOUNT, MAX_MASKS, Mask, MaskAdjustments, PhotoEdit};
+use elea_protocol::{Adjustments, BrushStroke, MAX_AMOUNT, MAX_MASKS, Mask, MaskAdjustments, PhotoEdit};
 use image::imageops;
 
 use crate::draw::{self, Recipe};
 use crate::raster::{Image, SizeMismatch, bounded, raster};
+use crate::recent::Recent;
 
 /// Of the pictures the server makes.
 const SPACE: Space = Space::Srgb;
@@ -20,6 +22,35 @@ const BINS: usize = 64;
 /// How many masks it is kept of where they are: those of the photo and as many from before the last changes.
 const COVERAGES: usize = 2 * MAX_MASKS;
 
+/// Where the masks of a photo are.
+#[derive(Debug)]
+pub struct Coverages {
+    full: (u32, u32),
+    known: Recent<Mask, Coverage>,
+}
+
+impl Coverages {
+    /// For a photo of `full` pixels across and down as its file is displayed.
+    #[must_use]
+    pub fn new(full: (u32, u32)) -> Self {
+        Self { full, known: Recent::new(COVERAGES) }
+    }
+
+    /// How much of a mask is where, without its brightness range.
+    #[must_use]
+    pub fn of(&self, mask: &Mask) -> Arc<Coverage> {
+        let place = Mask { brightness: None, adjustments: MaskAdjustments::default(), ..mask.clone() };
+        let Ok(coverage) = self.known.get(place, |place| Ok::<_, Infallible>(Coverage::new(place, self.full)));
+        coverage
+    }
+
+    /// The same with a stroke that is still being drawn.
+    #[must_use]
+    pub fn with_stroke(&self, mask: &Mask, stroke: &BrushStroke) -> Coverage {
+        self.of(mask).with_stroke(stroke, mask.inverted, self.full)
+    }
+}
+
 /// The picture a photo is edited on, without its edit.
 #[derive(Debug)]
 pub struct Darkroom {
@@ -29,8 +60,7 @@ pub struct Darkroom {
     map: OnceLock<LightMap>,
     detail: OnceLock<DetailMap>,
     brightness: OnceLock<BrightnessMap>,
-    /// By their masks, the one asked for last at the end.
-    coverages: Mutex<Vec<(Mask, Arc<Coverage>)>>,
+    coverages: Coverages,
 }
 
 /// Light and colour, ready to be drawn with: without masks on any photo, else on the one these are of.
@@ -48,13 +78,13 @@ impl Darkroom {
     #[must_use]
     pub fn new(picture: Image) -> Self {
         Self {
+            coverages: Coverages::new((picture.width, picture.height)),
             picture,
             small: OnceLock::new(),
             tiny: OnceLock::new(),
             map: OnceLock::new(),
             detail: OnceLock::new(),
             brightness: OnceLock::new(),
-            coverages: Mutex::default(),
         }
     }
 
@@ -81,20 +111,9 @@ impl Darkroom {
         self.brightness.get_or_init(|| draw::brightness_map(&self.picture, SPACE))
     }
 
-    /// How much of a mask is where in the photo, without its brightness range.
     #[must_use]
-    pub fn coverage(&self, mask: &Mask) -> Arc<Coverage> {
-        let place = Mask { brightness: None, adjustments: MaskAdjustments::default(), ..mask.clone() };
-        // Whoever else asks meanwhile most likely wants the same.
-        let mut coverages = self.coverages.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = coverages.iter().position(|(known, _)| *known == place).map(|index| coverages.remove(index).1);
-        let size = (self.picture.width, self.picture.height);
-        let coverage = known.unwrap_or_else(|| Arc::new(Coverage::new(&place, size)));
-        if coverages.len() == COVERAGES {
-            coverages.remove(0);
-        }
-        coverages.push((place, Arc::clone(&coverage)));
-        coverage
+    pub fn coverages(&self) -> &Coverages {
+        &self.coverages
     }
 
     fn maps(&self, needs: Needs) -> Maps<'_> {
@@ -199,7 +218,7 @@ impl Development {
         let mut layers = Vec::new();
         for mask in masks.iter().filter(|mask| !mask.adjustments.is_neutral()) {
             match lut(&mask.adjustments.on(&self.adjustments)) {
-                Some(lut) => layers.push(MaskLayer::new(mask, &self.adjustments, lut, room.coverage(mask))),
+                Some(lut) => layers.push(MaskLayer::new(mask, &self.adjustments, lut, room.coverages.of(mask))),
                 // Its look was there a moment ago.
                 None => complete = false,
             }
@@ -345,20 +364,19 @@ mod tests {
 
     #[test]
     fn where_a_mask_is_is_worked_out_again_only_when_that_changes() {
-        let room = room(120, 80);
-        let first = room.coverage(&left(0.5));
+        let coverages = Coverages::new((120, 80));
+        let first = coverages.of(&left(0.5));
         let brightness = Some(BrightnessRange { low: 60.0, high: 100.0 });
         let changed = Mask { brightness, adjustments: MaskAdjustments::default(), ..left(0.5) };
-        assert!(Arc::ptr_eq(&first, &room.coverage(&changed)));
-        let inverted = room.coverage(&Mask { inverted: true, ..left(0.5) });
+        assert!(Arc::ptr_eq(&first, &coverages.of(&changed)));
+        let inverted = coverages.of(&Mask { inverted: true, ..left(0.5) });
         assert_ne!(first, inverted);
         // One that is used stays, whatever else is looked at.
         for step in 0..40 {
-            assert_ne!(room.coverage(&left(0.6 + f64::from(step) / 100.0)), first);
-            assert!(Arc::ptr_eq(&first, &room.coverage(&left(0.5))));
+            assert_ne!(coverages.of(&left(0.6 + f64::from(step) / 100.0)), first);
+            assert!(Arc::ptr_eq(&first, &coverages.of(&left(0.5))));
         }
-        assert_eq!(room.coverages.lock().expect("the masks").len(), COVERAGES);
-        assert!(!Arc::ptr_eq(&inverted, &room.coverage(&Mask { inverted: true, ..left(0.5) })));
+        assert!(!Arc::ptr_eq(&inverted, &coverages.of(&Mask { inverted: true, ..left(0.5) })));
     }
 
     #[test]

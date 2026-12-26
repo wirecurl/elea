@@ -3,6 +3,8 @@
 
 use elea_protocol::{BRUSH_RADII, BrushStroke, MAX_STROKE_POINTS, MAX_STROKES, Mask};
 
+use crate::masks::within_reach;
+
 /// The radius of the smallest and the largest brush in pixels of the screen.
 const RADII: [f64; 2] = [2.0, 200.0];
 /// The least and the largest [`Brush::size`].
@@ -44,11 +46,12 @@ impl Brush {
         if path.is_empty() || most == 0 {
             return None;
         }
+        let path: Vec<_> = path.iter().copied().map(within_reach).collect();
         let mut loose = (radius * LOOSE).max(FINE);
-        let mut points = simplified(path, loose);
+        let mut points = simplified(&path, loose);
         while points.len() > most.max(2) {
             loose *= 1.5;
-            points = simplified(path, loose);
+            points = simplified(&path, loose);
         }
         points.truncate(most);
         let points = points.into_iter().map(|point| point.map(|side| (side * DIGITS).round() / DIGITS)).collect();
@@ -109,6 +112,8 @@ fn off_line([x, y]: [f64; 2], [from_x, from_y]: [f64; 2], [to_x, to_y]: [f64; 2]
 mod tests {
     use std::iter::repeat_n;
 
+    use elea_protocol::MASK_REACH;
+
     use super::*;
 
     const RADIUS: f64 = 0.02;
@@ -142,6 +147,11 @@ mod tests {
         let expected = BrushStroke { radius: RADIUS, softness: 20.0, erases: true, points };
         assert_eq!(brush.stroke_along(&line(), RADIUS, 3000), Some(expected));
         assert_eq!((brush.stroke_along(&[], RADIUS, 3000), brush.stroke_along(&line(), RADIUS, 0)), (None, None));
+    }
+
+    #[test]
+    fn a_stroke_ends_where_masks_do() {
+        assert_eq!(along(&[[0.5, 0.5], [0.5, 1e4]], 3000), [[0.5, 0.5], [0.5, MASK_REACH]]);
     }
 
     #[test]

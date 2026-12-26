@@ -4,7 +4,11 @@
 //! ends. So a place is as bright as the brightest thing right around it. What follows from the light of a pixel by the
 //! coefficients of a guided filter (He and Sun, "Fast Guided Filter") has the edges of the photo itself in every size, so
 //! that nothing shines around a roof.
-#![expect(clippy::cast_possible_truncation, reason = "f32 holds more than a photo does")]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "f32 holds more than a photo does, and parts of 1 are not negative"
+)]
 
 use elea_protocol::{BrightnessRange, MAX_AMOUNT};
 
@@ -19,9 +23,9 @@ pub const SIDE: usize = 1024;
 const AROUND: usize = 256;
 const EDGES: usize = 120;
 /// Differences below this, squared, are no edges.
-const DETAIL: f32 = 0.012;
+const FLAT: f32 = 0.012;
 /// Over how much a range fades beyond its ends.
-const FADE: f32 = 0.2;
+const FADING: f32 = 0.2;
 
 /// What a photo has where, for the masks of [`LocalLight`](crate::LocalLight).
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +33,8 @@ pub struct BrightnessMap {
     size: (usize, usize),
     /// The brightness of a place is the root of the light of the pixel there times the first plus the second.
     cells: Vec<[f32; 2]>,
+    /// How bright each cell as a whole is.
+    brightness: Vec<u8>,
 }
 
 /// Collects the pixels of a photo, row by row in pieces of any length, for its [`BrightnessMap`].
@@ -68,9 +74,12 @@ impl BrightnessSurvey {
         let roots: Vec<f32> = self.means.done().into_iter().map(|[light]| light.sqrt()).collect();
         let radius = (long / AROUND).max(1);
         let brightest = softened(&spread(&roots, size.0, radius), size.0, radius);
-        let (slopes, offsets) = guided(&roots, &brightest, size.0, (long / EDGES).max(1), DETAIL);
-        let cells = slopes.into_iter().zip(offsets).map(|(slope, offset)| [slope, offset]).collect();
-        BrightnessMap { size, cells }
+        let (slopes, offsets) = guided(&roots, &brightest, size.0, (long / EDGES).max(1), FLAT);
+        let cells: Vec<_> = slopes.into_iter().zip(offsets).map(|(slope, offset)| [slope, offset]).collect();
+        let bright =
+            |([slope, offset], root): (&[f32; 2], &f32)| ((slope * root + offset).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let brightness = cells.iter().zip(&roots).map(bright).collect();
+        BrightnessMap { size, cells, brightness }
     }
 }
 
@@ -85,6 +94,11 @@ impl BrightnessMap {
     #[must_use]
     pub fn cells(&self) -> &[[f32; 2]] {
         &self.cells
+    }
+
+    /// How bright each cell as a whole is, 0 to 255.
+    pub(crate) fn brightness(&self) -> &[u8] {
+        &self.brightness
     }
 
     pub(crate) fn row(&self, row: usize, rows: usize) -> Vec<[f32; 2]> {
@@ -111,7 +125,7 @@ impl Range {
     /// over nothing.
     pub fn leaves(self, brightness: f32) -> f32 {
         let brightness = brightness.clamp(0.0, 1.0);
-        smooth(1.0 + (brightness - self.low) / FADE) * (1.0 - smooth((brightness - self.high) / FADE))
+        smooth(1.0 + (brightness - self.low) / FADING) * (1.0 - smooth((brightness - self.high) / FADING))
     }
 }
 

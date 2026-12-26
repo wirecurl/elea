@@ -86,7 +86,7 @@ impl MaskMap {
     /// The place at a point of the frame, no further away than one may lie.
     #[must_use]
     pub fn to_photo(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        <[f64; 2]>::from(self.back.point(x, y)).map(|side| within(side / self.long))
+        within_reach(<[f64; 2]>::from(self.back.point(x, y)).map(|side| side / self.long))
     }
 
     /// How many pixels of the frame the longer side of the photo would have if it were as large everywhere as at this
@@ -165,7 +165,7 @@ pub fn middle_of(mask: &Mask) -> Option<[f64; 2]> {
 #[must_use]
 pub fn moved_to(mut mask: Mask, place: [f64; 2]) -> Mask {
     if let Some(circle) = &mut mask.circle {
-        circle.centre = place.map(within);
+        circle.centre = within_reach(place);
     }
     if let (Some(middle), Some(MaskGradient { from, to })) = (middle_of(&mask), &mut mask.gradient) {
         for axis in 0..2 {
@@ -186,7 +186,7 @@ pub fn with_end(mut mask: Mask, end: GradientEnd, place: [f64; 2]) -> Mask {
             GradientEnd::From => (&mut gradient.from, gradient.to),
             GradientEnd::To => (&mut gradient.to, gradient.from),
         };
-        let place = place.map(within);
+        let place = within_reach(place);
         if (place[0] - other[0]).hypot(place[1] - other[1]) >= MIN_GRADIENT {
             *moved = place;
         }
@@ -318,8 +318,9 @@ fn limited(value: f64, [least, most]: [f64; 2]) -> f64 {
     value.max(least).min(most)
 }
 
-fn within(value: f64) -> f64 {
-    limited(value, [-MASK_REACH, MASK_REACH])
+/// The nearest place a mask may have.
+pub(crate) fn within_reach(place: [f64; 2]) -> [f64; 2] {
+    place.map(|side| limited(side, [-MASK_REACH, MASK_REACH]))
 }
 
 #[cfg(test)]
