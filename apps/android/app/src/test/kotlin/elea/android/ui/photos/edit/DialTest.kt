@@ -85,6 +85,19 @@ class DialTest {
     }
 
     @Test
+    fun `it turns nothing any more once it was undone`() {
+        val stroke = stroke()
+        stroke.begin(Offset.Zero)
+        stroke.move(Offset(30f, 0f), isSure = true)
+        state.undo()
+        stroke.move(Offset(60f, 0f), isSure = true)
+        stroke.end()
+        assertEquals(0.0, contrast, 0.0)
+        assertFalse(state.canUndo)
+        assertEquals(listOf(true, false), turns)
+    }
+
+    @Test
     fun `one that was none leaves nothing`() {
         state.change(state.colour.with(Setting.TINT, 10.0))
         val before = state.trail

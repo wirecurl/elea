@@ -72,6 +72,8 @@ internal class DialStroke(
         to: Offset,
         isSure: Boolean,
     ) {
+        // Another finger can undo what it turns meanwhile.
+        if (!state.isMoving) return
         val part = (to.x - last) / width * finenessAt(abs(to.y - from.y) / density)
         last = to.x
         place = (place + part * (range.endInclusive - range.start)).coerceIn(range)

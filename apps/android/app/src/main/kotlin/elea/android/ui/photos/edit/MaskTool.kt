@@ -123,8 +123,11 @@ internal class MaskTool(
         mask?.outline(state.draft.geometry, width, height)
     }
 
-    /** The edit with this [mask] in place of the chosen one. */
-    fun with(mask: Mask): Step = state.now.copy(masks = masks.toMutableList().also { it[index] = mask })
+    /** The edit with this [mask] in place of the chosen one, or as it is when that was just undone under a slider. */
+    fun with(mask: Mask): Step {
+        val chosen = index
+        return state.now.copy(masks = masks.mapIndexed { index, other -> if (index == chosen) mask else other })
+    }
 
     /** Goes on with a new mask of a [kind] that has a shape. */
     fun add(kind: MaskKind) {
@@ -213,7 +216,10 @@ internal class MaskTool(
         override fun move(
             to: Offset,
             isSure: Boolean,
-        ) = state.show(with(mask.dragged(held.grip, map.placeAt(held.at + (to - from)))))
+        ) {
+            // Another finger can undo the mask meanwhile.
+            if (state.isMoving) state.show(with(mask.dragged(held.grip, map.placeAt(held.at + (to - from)))))
+        }
 
         override fun end() {
             state.end()

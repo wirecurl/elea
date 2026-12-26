@@ -144,6 +144,26 @@ class MaskToolTest {
     }
 
     @Test
+    fun `a finger holds nothing any more once its mask was undone`() {
+        tool.add(MaskKind.GRADIENT)
+        val other = state.masks
+        tool.add(MaskKind.CIRCLE)
+        val circle = checkNotNull(tool.mask)
+        val start = shape.handles.first().at
+        val stroke = checkNotNull(tool.strokeAt(start, map, reach))
+        stroke.begin(start)
+        stroke.move(start + Offset(20f, 5f), isSure = true)
+        repeat(2) { state.undo() }
+        stroke.move(start + Offset(40f, 5f), isSure = true)
+        assertEquals("the other mask stays as it is", other, state.masks)
+        state.undo()
+        assertEquals("nor does a slider that is still held", emptyList<Mask>(), tool.with(circle).masks)
+        stroke.end()
+        assertEquals(emptyList<Mask>(), state.masks)
+        assertFalse(tool.reshapes)
+    }
+
+    @Test
     fun `it follows the finger on a photo that is turned, cropped, tilted and mirrored`() {
         val draft =
             state.draft
