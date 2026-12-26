@@ -83,8 +83,9 @@ function AppShell() {
             <SidebarTrigger className="md:hidden" />
             <div className="relative flex min-w-0 flex-1 items-center self-stretch">
               <h1
+                tabIndex={-1}
                 className={cn(
-                  'truncate text-headline transition-opacity group-has-[[data-header-title]]/header:opacity-0',
+                  'truncate text-headline outline-none transition-opacity group-has-[[data-header-title]]/header:opacity-0',
                   titleHidden && 'sr-only',
                 )}
               >

@@ -10,7 +10,7 @@ import {
   SquareLibraryIcon,
   UserIcon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, type RefObject, useRef } from 'react'
 
 import { Thumbnail } from '@/components/timeline/thumbnail'
 import { coverUrl } from '@/lib/albums'
@@ -23,7 +23,7 @@ import {
   placesQuery,
   timelineBucketsQuery,
 } from '@/lib/api/endpoints'
-import type { Pin, TimelineScope } from '@/lib/api/schema.gen'
+import type { Command, Pin, TimelineScope } from '@/lib/api/schema.gen'
 import { collectionName } from '@/lib/collections'
 import { useCommand } from '@/lib/commands/use-command'
 import type { ActionEntry, EntryGroups } from '@/lib/entries'
@@ -32,7 +32,8 @@ import { personName, photoCount } from '@/lib/people'
 import { pinKey } from '@/lib/pins'
 import { m } from '@/paraglide/messages'
 
-import { usePinEntries } from './use-pin-entries'
+import { tellUnpinned, unpinEntry } from './use-pin-entries'
+import { usePinnedFocus } from './use-pinned-focus'
 
 interface Shown {
   link: LinkProps
@@ -55,11 +56,14 @@ const image = (url: string) => (
 
 /**
  * What the user pinned, as far as the libraries of the scope show it. A name and a picture come from the same lists as
- * everywhere else, so what the user may not see has none.
+ * everywhere else, so what the user may not see has none. The `list` is the element that holds the cards.
  */
-export function usePinned(scope: TimelineScope): { pending: boolean; cards: PinnedCard[] } {
+export function usePinned(scope: TimelineScope): {
+  pending: boolean
+  list: RefObject<HTMLUListElement | null>
+  cards: PinnedCard[]
+} {
   const pins = useQuery(pinsQuery)
-  const pinEntries = usePinEntries()
   const command = useCommand()
   const has = (...kinds: Pin['kind'][]) => pins.data?.some(({ kind }) => kinds.includes(kind)) ?? false
   const collections = useQuery({ ...collectionsQuery(scope), enabled: has('collection') })
@@ -138,14 +142,24 @@ export function usePinned(scope: TimelineScope): { pending: boolean; cards: Pinn
     const card = shown(pin)
     return card ? [{ pin, card }] : []
   })
+  const list = useRef<HTMLUListElement>(null)
+  const keepFocus = usePinnedFocus(
+    list,
+    seen.map(({ pin }) => pinKey(pin)),
+  )
+  const act = (pin: Pin, change: Command, onSuccess?: () => void) => {
+    keepFocus(pinKey(pin))
+    command.mutate(change, { onSuccess, onError: () => keepFocus(undefined) })
+  }
   const move = (key: string, label: string, Icon: LucideIcon, pin: Pin, before: Pin | undefined): ActionEntry => ({
     key,
     label,
     icon: Icon,
-    run: () => command.mutate({ type: 'movePin', pin, before }),
+    run: () => act(pin, { type: 'movePin', pin, before }),
   })
   return {
     pending: pins.isPending || [collections, albums, people, places, favourites].some((list) => list.isLoading),
+    list,
     cards: seen.map(({ pin, card }, index) => ({
       ...card,
       key: pinKey(pin),
@@ -154,7 +168,7 @@ export function usePinned(scope: TimelineScope): { pending: boolean; cards: Pinn
           ...(index > 0 ? [move('forward', m.pin_forward(), ArrowLeftIcon, pin, seen[index - 1]?.pin)] : []),
           ...(index < seen.length - 1 ? [move('back', m.pin_back(), ArrowRightIcon, pin, seen[index + 2]?.pin)] : []),
         ],
-        pinEntries(pin),
+        [unpinEntry(() => act(pin, { type: 'unpin', pin }, tellUnpinned))],
       ],
     })),
   }

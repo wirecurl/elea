@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type {
@@ -440,6 +440,91 @@ describe('collections', () => {
         { type: 'movePin', pin: summer, before: basel },
         { type: 'movePin', pin: summer },
       ])
+    })
+
+    describe('and the keyboard focus', () => {
+      const all = [videos, summer, basel]
+      const group = () => screen.queryByRole('region', { name: m.collections_pinned() })
+      const cards = () => {
+        const shown = group()
+        return shown ? names(within(shown)).map((href) => href?.split('/')[1]) : []
+      }
+      const menuOf = async (name: string) => (await section()).getByRole('button', { name: m.card_actions({ name }) })
+
+      /** Chooses `entry` in the menu of the card of `name` by the keyboard alone. */
+      const choose = async (name: string, entry: string, api: Parameters<typeof mockApi>[0]) => {
+        collectionsApi({ ...lists, ...api })
+        const { user } = renderApp('/collections')
+        const button = await menuOf(name)
+        act(() => button.focus())
+        await user.keyboard('{Enter}')
+        const item = await screen.findByRole('menuitem', { name: entry })
+        act(() => item.focus())
+        await user.keyboard('{Enter}')
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+      }
+
+      /** What the server answers with once it is told to, so after the menu is gone. */
+      const waiting = () => {
+        let answer = (): void => undefined
+        const told = new Promise<void>((resolve) => (answer = resolve))
+        return { told, answer }
+      }
+
+      it.each([
+        ['with the card that moves forward', all, 'Summer', m.pin_forward, [summer, videos, basel], 'Summer'],
+        ['with the card that moves back', all, 'Summer', m.pin_back, [videos, basel, summer], 'Summer'],
+        ['to the card after the one unpinned', all, 'Summer', m.pin_remove, [videos, basel], 'Basel'],
+        ['to the card before the last one', all, 'Basel', m.pin_remove, [videos, summer], 'Summer'],
+        ['to the title of the page after the only one', [basel], 'Basel', m.pin_remove, [], undefined],
+      ] as const)('goes %s', async (_where, before, name, entry, after, next) => {
+        let pins: readonly Pin[] = before
+        const { told, answer } = waiting()
+        await choose(name, entry(), {
+          'GET /api/pins': () => json(200, pins),
+          'POST /api/commands': async (call) => {
+            await told
+            pins = after
+            return applied(call)
+          },
+        })
+        answer()
+
+        await waitFor(() => expect(cards()).toEqual(after.map(({ kind }) => `${kind}s`)))
+        await waitFor(async () => {
+          const target = next === undefined ? screen.getByRole('heading', { level: 1 }) : await menuOf(next)
+          expect(document.activeElement).toBe(target)
+        })
+      })
+
+      it('stays on the card when the server refuses', async () => {
+        await choose('Summer', m.pin_back(), {
+          ...pinned(all),
+          'POST /api/commands': () => apiError(400, 'invalid_request'),
+        })
+
+        expect(await screen.findByText(m.error_invalid_request())).toBeTruthy()
+        expect(document.activeElement).toBe(await menuOf('Summer'))
+      })
+
+      it('stays where the user went before the server answered', async () => {
+        const { told, answer } = waiting()
+        let pins = all
+        await choose('Summer', m.pin_remove(), {
+          'GET /api/pins': () => json(200, pins),
+          'POST /api/commands': async (call) => {
+            await told
+            pins = [videos, basel]
+            return applied(call)
+          },
+        })
+        const elsewhere = await menuOf('Videos')
+        act(() => elsewhere.focus())
+        answer()
+
+        await waitFor(() => expect(cards()).toHaveLength(2))
+        expect(document.activeElement).toBe(elsewhere)
+      })
     })
 
     it('are pinned from the page of a collection as well', async () => {

@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { EyeIcon, MaximizeIcon, SparklesIcon, UserRoundSearchIcon, UsersIcon, UserXIcon } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
+import { CARD_MENU } from '@/components/cover-card'
 import { EntryContextMenu, EntryMenu } from '@/components/entry-menus'
 import { HeaderActions } from '@/components/header-actions'
 import { IconButton } from '@/components/icon-button'
@@ -199,11 +201,7 @@ function PersonCard({ person, shared }: { person: PersonSummary; shared: boolean
             </span>
           </span>
         </Link>
-        <EntryMenu
-          label={m.person_actions({ name })}
-          groups={groups}
-          className="absolute top-0 right-0 rounded-full bg-background/70 backdrop-blur-md md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 data-popup-open:opacity-100"
-        />
+        <EntryMenu label={m.person_actions({ name })} groups={groups} className={cn(CARD_MENU, 'top-0 right-0')} />
       </EntryContextMenu>
       {actions.dialogs}
     </>

@@ -8,6 +8,7 @@ import { AlbumMenu } from '@/components/albums/album-menu'
 import { useAlbumActions } from '@/components/albums/use-album-actions'
 import { useAlbumDrop } from '@/components/albums/use-album-drop'
 import { useNewAlbum } from '@/components/albums/use-new-album'
+import { CARD_MENU } from '@/components/cover-card'
 import { EntryMenu } from '@/components/entry-menus'
 import { LoadError } from '@/components/load-error'
 import { PagePlaceholder } from '@/components/page-placeholder'
@@ -137,10 +138,7 @@ function AlbumCard({ album }: { album: Album }) {
             )}
           </span>
         </Link>
-        <AlbumMenu
-          actions={actions}
-          className="absolute top-2 right-2 rounded-full bg-background/70 backdrop-blur-md md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 data-popup-open:opacity-100"
-        />
+        <AlbumMenu actions={actions} className={cn(CARD_MENU, 'top-2 right-2')} />
       </AlbumContextMenu>
       {actions.dialogs}
     </>

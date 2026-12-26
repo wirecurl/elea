@@ -95,7 +95,7 @@ function Collections() {
       {!pinned.pending && pinned.cards.length > 0 && (
         <section aria-label={m.collections_pinned()} className="flex flex-col gap-3">
           <h2 className="text-headline">{m.collections_pinned()}</h2>
-          <ul className={COVER_GRID}>
+          <ul ref={pinned.list} className={COVER_GRID}>
             {pinned.cards.map(({ key, ...card }) => (
               <CoverCard key={key} {...card} />
             ))}

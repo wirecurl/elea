@@ -9,6 +9,16 @@ import type { ActionEntry } from '@/lib/entries'
 import { isPinned } from '@/lib/pins'
 import { m } from '@/paraglide/messages'
 
+/** To take a pin away, which is what `run` does. */
+export const unpinEntry = (run: () => void): ActionEntry => ({
+  key: 'unpin',
+  label: m.pin_remove(),
+  icon: PinOffIcon,
+  run,
+})
+
+export const tellUnpinned = () => toast.success(m.pin_removed())
+
 /** To pin something to the top of the collections or take it away, once it is known which; it goes into menus. */
 export function usePinEntries(): (pin: Pin) => ActionEntry[] {
   const pins = useQuery(pinsQuery).data
@@ -16,14 +26,7 @@ export function usePinEntries(): (pin: Pin) => ActionEntry[] {
   return (pin) => {
     if (!pins) return []
     return isPinned(pins, pin)
-      ? [
-          {
-            key: 'unpin',
-            label: m.pin_remove(),
-            icon: PinOffIcon,
-            run: () => command.mutate({ type: 'unpin', pin }, { onSuccess: () => toast.success(m.pin_removed()) }),
-          },
-        ]
+      ? [unpinEntry(() => command.mutate({ type: 'unpin', pin }, { onSuccess: tellUnpinned }))]
       : [
           {
             key: 'pin',
