@@ -99,6 +99,7 @@ import elea.engine.Setting
 import elea.store.Asset
 import elea.store.EditState
 import elea.store.Library
+import elea.store.MASKS_SINCE
 import elea.store.PERSPECTIVE_SINCE
 import elea.store.Resource
 import kotlinx.coroutines.flow.flowOf
@@ -150,7 +151,8 @@ internal fun PhotoEditor(
         when (val photo = source) {
             is Source.Ready -> {
                 val state = rememberEditorState(asset, photo)
-                val darkroom = rememberDarkroom(photo, state, library)
+                val masks = rememberSaveable(asset.key, saver = MaskTool.saver(state)) { MaskTool(state) }
+                val darkroom = rememberDarkroom(photo, state, library, masks::area)
                 val looks = rememberLooks(photo, state, library, asset.key)
                 val presets = retain(library) { NewPresets(create = library.presets::create) }
                 val small = with(LocalDensity.current) { HistoryTile.roundToPx() }
@@ -167,6 +169,7 @@ internal fun PhotoEditor(
                         detailOn(editing),
                         editing >= PERSPECTIVE_SINCE,
                         state,
+                        masks,
                         darkroom,
                         looks,
                         history,
@@ -197,12 +200,13 @@ internal fun PhotoEditor(
     CloseOnceSaved(edits, onClose)
 }
 
-/** Shows the [photo] in the light and colour of the [state]. */
+/** Shows the [photo] in the light and colour of the [state], and draws the [area] of a mask. */
 @Composable
 internal fun rememberDarkroom(
     photo: Source.Ready,
     state: EditorState,
     library: Library,
+    area: () -> MaskArea? = { null },
 ): Darkroom {
     // It outlasts the activity.
     val resources = LocalContext.current.applicationContext.resources
@@ -216,7 +220,7 @@ internal fun rememberDarkroom(
         // The graphics chip takes the pixels of the photo anew with each frame.
         val isLive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val pixels = if (isLive) flowOf(null) else snapshotFlow { photo.negative.closeUp }
-        darkroom.develop(snapshotFlow { state.now.recipe }, pixels)
+        darkroom.develop(snapshotFlow { state.now.recipe }, pixels, snapshotFlow(area))
     }
     return darkroom
 }
@@ -328,6 +332,7 @@ internal enum class EditorTab(
     LIGHT(R.string.edit_light, R.drawable.lucide_sun),
     COLOUR(R.string.edit_colour, R.drawable.lucide_palette),
     DETAIL(R.string.edit_detail, R.drawable.lucide_sparkles, since = 1),
+    MASKS(R.string.edit_masks, R.drawable.lucide_circle_dashed, since = MASKS_SINCE),
 }
 
 /** What an editor works with, and what of it the server draws. */
@@ -337,6 +342,7 @@ internal class Desk(
     val detail: List<Setting>,
     val tilts: Boolean,
     val state: EditorState,
+    val masks: MaskTool,
     val darkroom: Darkroom,
     val looks: Looks,
     val history: EditHistory,
@@ -349,7 +355,7 @@ internal class Desk(
         chose: Enum<*>?,
     ): Offered? =
         when (tab) {
-            EditorTab.CROP, EditorTab.LOOKS -> null
+            EditorTab.CROP, EditorTab.LOOKS, EditorTab.MASKS -> null
             EditorTab.LIGHT -> Offered(LIGHT, LIGHT_SECTIONS, chose)
             EditorTab.COLOUR -> Offered(COLOUR, COLOUR_SECTIONS, chose)
             EditorTab.DETAIL -> Offered(detail, emptyList(), chose)
@@ -370,7 +376,9 @@ private fun Editor(
     var asks by rememberSaveable { mutableStateOf(false) }
     var opened by rememberSaveable { mutableStateOf(EditorTab.CROP) }
     val tab = if (opened in desk.tabs) opened else EditorTab.CROP
-    LaunchedEffect(tab, darkroom) { if (tab == EditorTab.DETAIL) darkroom.expectDetail() }
+    val needsDetail =
+        tab == EditorTab.DETAIL || (tab == EditorTab.MASKS && desk.masks.part.setting in Recipe.DETAILS)
+    LaunchedEffect(needsDetail, darkroom) { if (needsDetail) darkroom.expectDetail() }
     // Saved again, an edit the server could not draw is tried once more.
     val canSave = !isSaving && (state.isChanged || saved == EditState.FAILED)
     val leave = { if (state.isChanged) asks = true else onClose() }
@@ -387,7 +395,7 @@ private fun Editor(
     PresetsSaved(desk.presets, messages)
     var chosen by rememberSaveable { mutableStateOf(emptyMap<EditorTab, Enum<*>>()) }
     val offered = desk.offered(tab, chosen[tab])
-    val dial = if (showsHistory) null else dialOn(tab, offered, state, desk.labels)
+    val dial = if (showsHistory) null else dialOn(tab, offered, desk)
     var turns by remember { mutableStateOf(false) }
     // What the finger looks at is the photo.
     val controls = Modifier.fading(turns && isFull)
@@ -407,7 +415,7 @@ private fun Editor(
     }
     val stage: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
-            Stage(isCrop, desk, zoom, dial, onTurn, messages)
+            Stage(isCrop, tab == EditorTab.MASKS && !showsHistory, desk, zoom, dial, onTurn, messages)
             if (isFull) {
                 TurnSign(dial, turns)
                 HintSign(isShown = hint.isNew && dial != null && !turns)
@@ -494,19 +502,20 @@ private fun Editor(
 private fun dialOn(
     tab: EditorTab,
     offered: Offered?,
-    state: EditorState,
-    labels: Labels,
+    desk: Desk,
 ): Dial? {
+    val (state, labels) = desk.state to desk.labels
     val setting = offered?.chosen as? Setting
     return when {
         setting != null -> dialOf(state, setting, labels)
         tab == EditorTab.LOOKS && state.colour.style?.isMixable == true -> strengthOf(state, labels)
+        tab == EditorTab.MASKS -> dialOf(desk.masks, labels)
         else -> null
     }
 }
 
 /** Where the controls of a tab are. */
-private enum class ToolSpace {
+internal enum class ToolSpace {
     /** Below the photo. */
     BELOW,
 
@@ -566,6 +575,10 @@ private fun Tools(
                 LookControls(state, looks, labels, desk.presets::open, onTell, place, whole)
             }
 
+            tab == EditorTab.MASKS -> {
+                MaskControls(state, desk.masks, labels, space, if (isBeside) Modifier.fillMaxSize() else low)
+            }
+
             else -> {
                 CropControls(state, labels, desk.tilts, showsTilts, { showsTilts = it }, room)
             }
@@ -576,6 +589,7 @@ private fun Tools(
 @Composable
 private fun Stage(
     isCrop: Boolean,
+    isMasks: Boolean,
     desk: Desk,
     zoom: StageZoom,
     dial: Dial?,
@@ -594,7 +608,8 @@ private fun Stage(
     if (isCrop) {
         CropStage(desk.state, desk.darkroom, zoom, desk.labels, whole)
     } else {
-        PhotoStage(desk.state, desk.darkroom, grain, zoom, dial, whole, onTurn)
+        PhotoStage(desk.state, desk.darkroom, grain, zoom, dial, whole, desk.masks.takeIf { isMasks }, onTurn)
+        if (isMasks) MaskStage(desk.state, desk.masks, desk.darkroom, zoom, desk.labels, whole)
     }
     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
 }

@@ -1,5 +1,6 @@
 package elea.android.ui.photos.edit
 
+import android.graphics.Matrix
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemGestures
@@ -43,7 +44,8 @@ private val LongestWay = 640.dp
 
 /**
  * What the edit leaves of the photo in the [darkroom], enlarged by two fingers as [zoom] says. A finger that lies still
- * has it show without the light and colour of the edit, and one that moves turns the [dial]; [onTurn] tells of that.
+ * has it show without the light and colour of the edit, and one that moves turns the [dial]; [onTurn] tells of that. What
+ * the [masks] take of the fingers comes first.
  */
 @Composable
 internal fun PhotoStage(
@@ -53,6 +55,7 @@ internal fun PhotoStage(
     zoom: StageZoom,
     dial: Dial?,
     modifier: Modifier = Modifier,
+    masks: MaskTool? = null,
     onTurn: (Boolean) -> Unit = {},
 ) {
     val vignette = remember { VignetteLayer() }
@@ -61,6 +64,8 @@ internal fun PhotoStage(
     val scope = rememberCoroutineScope()
     val now by rememberUpdatedState(dial)
     val turn by rememberUpdatedState(onTurn)
+    val tool by rememberUpdatedState(masks)
+    val reach = rememberMaskReach()
     Canvas(
         modifier
             .clipToBounds()
@@ -69,15 +74,30 @@ internal fun PhotoStage(
                 state.stage = Rect(Offset.Zero, Size(it.width.toFloat(), it.height.toFloat()))
             }.onGloballyPositioned { edges.place = it }
             .comparable(state)
-            .pointerInput(state, zoom, haptics) {
+            .pointerInput(state, zoom, haptics, reach) {
                 detectTouches(
                     object : Touches {
                         override fun stroke(at: Offset): Stroke? {
                             if (at in edges) return null
+                            tool?.run {
+                                val stroke = strokeAt(at, stageMap(), reach)
+                                if (stroke != null || paints) return stroke
+                            }
                             val way = size.width.toFloat().coerceIn(ShortestWay.toPx(), LongestWay.toPx())
                             val tick = haptics::performHapticFeedback
                             return now?.let { DialStroke(state, it, way, density, turn, tick) }
                         }
+
+                        override fun tap(at: Offset): Boolean {
+                            val painter = tool?.takeIf { it.paints } ?: return false
+                            painter.strokeAt(at, stageMap(), reach)?.run {
+                                begin(at)
+                                end()
+                            }
+                            return true
+                        }
+
+                        private fun stageMap() = StageMap(state.draft, zoom.placementOf(state))
 
                         override fun hold(isHeld: Boolean) {
                             state.compares = isHeld
@@ -172,11 +192,21 @@ private fun DrawScope.drawPhoto(
     placement: Placement,
     swing: Swing,
 ) {
-    val matrix = edit.projection(draft.size).toMatrix()
-    matrix.postScale(placement.scale, placement.scale)
-    matrix.postTranslate(placement.origin.x, placement.origin.y)
+    val matrix = matrixOf(edit, draft, placement)
     val middle = placement.rectOf(draft.crop).center
     matrix.postRotate(swing.degrees, middle.x, middle.y)
     matrix.postScale(swing.scale * swing.scaleX, swing.scale, middle.x, middle.y)
     photo.drawOn(drawContext.canvas.nativeCanvas, matrix, draft.size, placement.scale)
+}
+
+/** Leads from the pixels of the photo of a [draft] to where a [placement] shows them with an [edit]. */
+internal fun matrixOf(
+    edit: PhotoEdit,
+    draft: PhotoDraft,
+    placement: Placement,
+): Matrix {
+    val matrix = edit.projection(draft.size).toMatrix()
+    matrix.postScale(placement.scale, placement.scale)
+    matrix.postTranslate(placement.origin.x, placement.origin.y)
+    return matrix
 }

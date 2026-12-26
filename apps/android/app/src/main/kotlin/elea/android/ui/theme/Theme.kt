@@ -24,6 +24,8 @@ data class EleaColors(
     val markEdge: Color = Color(0x99000000),
     /** A marker pen over words found in a photo. */
     val found: Color = Color(0xFFF6CE00),
+    /** Over the photo where a mask is. */
+    val masked: Color = Color(0x8CEE0B2A),
     /** What the ends of the sliders for the white of a photo stand for, and between them no colour. */
     val cold: Color = Color(0xFF2A74DD),
     val warm: Color = Color(0xFFE8B51C),

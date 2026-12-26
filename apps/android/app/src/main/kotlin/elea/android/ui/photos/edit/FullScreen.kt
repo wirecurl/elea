@@ -305,7 +305,7 @@ internal fun AmountList(
 
 /** A [name] with its [value], or without one what leads on. */
 @Composable
-private fun Item(
+internal fun Item(
     name: String,
     value: String?,
     modifier: Modifier,

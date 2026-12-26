@@ -46,6 +46,9 @@ internal interface Touches {
     /** What one finger that landed [at] a point does from here on; null if it has nothing to do. */
     fun stroke(at: Offset): Stroke?
 
+    /** Has a finger tapped [at] a point, and says whether that did something. Otherwise two of them are a double tap. */
+    fun tap(at: Offset): Boolean = false
+
     /** Whether a finger lies still. */
     fun hold(isHeld: Boolean)
 
@@ -134,6 +137,7 @@ internal suspend fun PointerInputScope.detectTouches(
         down.consume()
         onTouch()
         val isTap = follow(down, touches)
+        if (isTap && touches.tap(down.position)) return@awaitEachGesture
         val isSecond =
             tapped?.let {
                 down.uptimeMillis - it.uptimeMillis < viewConfiguration.doubleTapTimeoutMillis + HOLD &&

@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import elea.android.R
@@ -312,23 +313,12 @@ internal fun AmountSlider(
     val reset = { state.change(change(neutral)) }
     val title: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                name,
-                Modifier.semantics { hideFromAccessibility() },
-                color = if (isChosen) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                style = MaterialTheme.typography.labelLarge,
-            )
+            SliderTitle(name, isChosen)
             beside()
         }
     }
     val number: @Composable () -> Unit = {
-        TextButton(reset, Modifier.semantics { contentDescription = back }, enabled = enabled && value != neutral) {
-            Text(
-                amount.told,
-                maxLines = 1,
-                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            )
-        }
+        SliderNumber(amount.told, back, enabled = enabled && value != neutral, reset)
     }
     val slider: @Composable () -> Unit = {
         Slider(
@@ -368,6 +358,30 @@ internal fun AmountSlider(
     SliderLayout(title, number, slider, isInLine, modifier)
 }
 
+/** The name of a slider, which that says itself to a screen reader. A swipe over the photo turns the chosen one. */
+@Composable
+internal fun SliderTitle(
+    name: String,
+    isChosen: Boolean,
+) = Text(
+    name,
+    Modifier.semantics { hideFromAccessibility() },
+    color = if (isChosen) MaterialTheme.colorScheme.primary else Color.Unspecified,
+    // In one line with its slider there is less room than the longest German names need.
+    style = MaterialTheme.typography.labelLarge.copy(hyphens = Hyphens.Auto),
+)
+
+/** The value of a slider as it is [told], which sets it [back] when it is tapped. */
+@Composable
+internal fun SliderNumber(
+    told: String,
+    back: String,
+    enabled: Boolean,
+    onReset: () -> Unit,
+) = TextButton(onReset, Modifier.semantics { contentDescription = back }, enabled = enabled) {
+    Text(told, maxLines = 1, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+}
+
 /** The least width for a slider in one line with its name. */
 private val LineWidth = 320.dp
 
@@ -376,7 +390,7 @@ private val ButtonInset = 12.dp
 
 /** A [slider] below its [title] and [number], or between them if it [is to be in line][isInLine] and there is room. */
 @Composable
-private fun SliderLayout(
+internal fun SliderLayout(
     title: @Composable () -> Unit,
     number: @Composable () -> Unit,
     slider: @Composable () -> Unit,
@@ -470,28 +484,29 @@ private suspend fun AwaitPointerEventScope.awaitLift(onChange: (PointerInputChan
 /** The [colours] that a slider goes along, or how far it is from 0. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Track(
+internal fun Track(
     colours: List<Color>?,
     slider: SliderState,
     enabled: Boolean,
 ) {
     val ground = MaterialTheme.colorScheme.outlineVariant
     val filling = if (enabled) MaterialTheme.colorScheme.primary else ground
+    if (colours != null) return Track(colours)
     Canvas(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)) {
-        if (colours != null) {
-            drawRect(Brush.horizontalGradient(colours))
-        } else {
-            drawRect(ground)
-            val range = slider.valueRange
-            val (neutral, now) =
-                listOf(0f, slider.value).map { (it - range.start) / (range.endInclusive - range.start) * size.width }
-            drawRect(filling, Offset(min(neutral, now), 0f), Size(abs(now - neutral), size.height))
-        }
+        drawRect(ground)
+        val range = slider.valueRange
+        val (neutral, now) =
+            listOf(0f, slider.value).map { (it - range.start) / (range.endInclusive - range.start) * size.width }
+        drawRect(filling, Offset(min(neutral, now), 0f), Size(abs(now - neutral), size.height))
     }
 }
 
 @Composable
-private fun Setting.track(): List<Color>? =
+internal fun Track(colours: List<Color>) =
+    Canvas(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)) { drawRect(Brush.horizontalGradient(colours)) }
+
+@Composable
+internal fun Setting.track(): List<Color>? =
     when (this) {
         Setting.TEMPERATURE -> EleaTheme.colors.run { listOf(cold, uncoloured, warm) }
         Setting.TINT -> EleaTheme.colors.run { listOf(green, uncoloured, magenta) }

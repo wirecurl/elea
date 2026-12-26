@@ -650,8 +650,10 @@ Their light and colour can be changed by hand, with built-in looks and with pres
 - **While a slider moves** the web app draws masks with tables of 17 steps a side, else of 33, and works out only what
   changed: the area of a mask that moves, the table of one whose slider does. Without WebGL the processor draws the
   same, smaller.
-- **The desktop and the Android app** do not know masks yet: they show the picture of the server, say in the history that
-  a newer version made a step, turn and set back such a photo, and do not open it in the editor.
+- **The Android app** has them as an own part of the editor, described [there](#editing-on-android), if the server is new
+  enough to draw them.
+- **The desktop** does not know masks yet: it shows the picture of the server, says in the history that a newer version
+  made a step, turns and sets back such a photo, and does not open it in the editor.
 
 ### Styles fitted to the photo
 
@@ -1289,6 +1291,11 @@ nothing has to scroll, the curve itself; a tap sets a point and a second one tak
   finger swipes, all but the photo, the name, the value and a scale fades. The same icon, the back gesture or turning
   the phone back leads out. The orientation is given back on each of these ways, and at the next start if Android ended
   the app meanwhile. A line says once that the photo can be swiped, until somebody has.
+- **[Masks](#masks)** lie on the photo with handles for one finger, which takes the closest one within 28 dp or the line
+  of a shape within 20 dp; anywhere else it swipes the chosen setting of the mask. While the brush is on, one finger
+  paints instead. Two still move and zoom, and a second one within 300 ms takes back the shape or the stroke. The area
+  shows in red while a shape, a stroke or the brightness range changes, and on demand. A screen reader finds each handle
+  and moves it with actions.
 - **Enlarged, the photo is sharp:** the editor works on the preview with 2048 pixels, about 11 MB. Once the screen would
   show more, the part in sight and half as much again around it is read from the file on the phone or the server's
   original, in no more pixels than the screen needs and at most 32 MB or a 256th of the phone's memory. Tables and maps
