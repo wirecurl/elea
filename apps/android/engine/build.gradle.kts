@@ -127,6 +127,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":core"))
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)

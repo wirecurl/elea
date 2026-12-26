@@ -9,16 +9,19 @@ mod export;
 mod held;
 mod history;
 mod looks;
+mod masks;
 
+use std::iter;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use elea_color::{
-    Corners, Cube, DetailMap, DetailSurvey, GrainPattern, LightMap, Lut, Maps, Needs, Space, Survey, built_in_look_keys,
+    BrightnessMap, BrightnessSurvey, Corners, Cube, DetailMap, DetailSurvey, GrainPattern, LightMap, Lut, Maps,
+    MaskLayer, Needs, Space, Survey, built_in_look_keys,
 };
 use elea_editing::FittingProblem;
 use elea_editing::draw::{self, Recipe};
-use elea_protocol::Adjustments;
+use elea_protocol::{Adjustments, Mask};
 use half::f16;
 use jni::Env;
 use jni::objects::{JByteArray, JFloatArray, JString};
@@ -26,6 +29,7 @@ use jni::sys::{jboolean, jdouble, jint, jlong};
 
 use export::exported;
 use held::Held;
+use masks::PLACES;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -41,6 +45,8 @@ enum Error {
     Edit,
     #[error("no such history")]
     History,
+    #[error("no such mask")]
+    Mask,
     #[error("it was closed")]
     Closed,
 }
@@ -56,14 +62,19 @@ struct Seen<S, M> {
 type Light = Seen<Survey, LightMap>;
 /// For its texture, its clarity and its haze.
 type Detail = Seen<DetailSurvey, DetailMap>;
+/// For the brightness ranges of its masks.
+type Brightness = Seen<BrightnessSurvey, BrightnessMap>;
 
 /// Light and colour, ready to be drawn with.
 struct Development {
     adjustments: Adjustments,
     space: Space,
     lut: Lut,
+    masks: Vec<MaskLayer>,
+    needs: Needs,
     light: Option<Arc<Light>>,
     detail: Option<Arc<Detail>>,
+    brightness: Option<Arc<Brightness>>,
 }
 
 /// The vignette of a picture of this size.
@@ -86,6 +97,7 @@ struct Table {
 
 static LIGHTS: Held<Light> = Held::new();
 static DETAILS: Held<Detail> = Held::new();
+static BRIGHTNESSES: Held<Brightness> = Held::new();
 static TABLES: Held<Table> = Held::new();
 static DEVELOPMENTS: Held<Development> = Held::new();
 static VIGNETTES: Held<Vignette> = Held::new();
@@ -116,11 +128,11 @@ impl<S, M> Seen<S, M> {
 impl Development {
     /// The maps it was given, as far as it needs them.
     fn maps(&self) -> Result<Maps<'_>, Error> {
-        let needs = Needs::of(&self.adjustments, &[]);
+        let Needs { light, detail, brightness, .. } = self.needs;
         Ok(Maps {
-            light: self.light.as_ref().filter(|_| needs.light).map(|light| light.map()).transpose()?,
-            detail: self.detail.as_ref().filter(|_| needs.detail).map(|detail| detail.map()).transpose()?,
-            ..Maps::default()
+            light: self.light.as_ref().filter(|_| light).map(|light| light.map()).transpose()?,
+            detail: self.detail.as_ref().filter(|_| detail).map(|detail| detail.map()).transpose()?,
+            brightness: self.brightness.as_ref().filter(|_| brightness).map(|map| map.map()).transpose()?,
         })
     }
 }
@@ -225,6 +237,45 @@ exported! { "elea.engine.Native"
         Ok(())
     }
 
+    /// Begins to look at how bright a photo of this size is around each place.
+    fn brightness<'local>(_env, width: jint, height: jint, is_display_p3: jboolean) -> jlong {
+        let Rows { full, .. } = Rows::new(0..height, width, height)?;
+        let survey = BrightnessSurvey::new(full, space(is_display_p3));
+        Ok(BRIGHTNESSES.keep(Brightness::new(survey, BrightnessSurvey::map)))
+    }
+
+    /// Its next rows, from the first to the last.
+    fn survey_brightness<'local>(
+        env,
+        brightness: jlong,
+        pixels: JByteArray<'local>,
+        row: jint,
+        rows: jint,
+        width: jint,
+        height: jint,
+    ) -> () {
+        let bytes = Rows::new(row..row.saturating_add(rows), width, height)?.read(env, &pixels)?;
+        BRIGHTNESSES.get(brightness)?.look(|survey| draw::survey_brightness(survey, &bytes))
+    }
+
+    /// How many cells its map has across, once it is known whole.
+    fn brightness_width<'local>(_env, brightness: jlong) -> jint {
+        jint::try_from(BRIGHTNESSES.get(brightness)?.map()?.size().0).map_err(|_| Error::Rows)
+    }
+
+    /// The map as a texture.
+    fn brightness_map<'local>(env, brightness: jlong) -> JByteArray<'local> {
+        let brightness = BRIGHTNESSES.get(brightness)?;
+        let map = brightness.map()?;
+        let texels = map.cells().iter().map(|[slope, offset]| opaque([*slope, *offset, 0.0]));
+        Ok(env.byte_array_from_slice(&texture(texels, map.size().0))?)
+    }
+
+    fn close_brightness<'local>(_env, brightness: jlong) -> () {
+        BRIGHTNESSES.close(brightness);
+        Ok(())
+    }
+
     /// Begins to look at the detail of a photo of this size.
     fn detail<'local>(_env, width: jint, height: jint, is_display_p3: jboolean) -> jlong {
         let Rows { full, .. } = Rows::new(0..height, width, height)?;
@@ -323,7 +374,8 @@ exported! { "elea.engine.Native"
     }
 
     /// 0 with a look or a form of settings this version does not know, and without the `table` the look needs. `light`
-    /// and `detail` are 0 without a survey, which leaves what goes by it as it is.
+    /// and `detail` are 0 without a survey, which leaves what goes by it as it is. With `places`, which is 0 for none, come
+    /// the masks of the photo, and `brightness` where they have ranges.
     fn development<'local>(
         env,
         adjustments: JString<'local>,
@@ -332,15 +384,27 @@ exported! { "elea.engine.Native"
         light: jlong,
         detail: jlong,
         table: jlong,
+        masks: JString<'local>,
+        places: jlong,
+        brightness: jlong,
     ) -> jlong {
         let Ok(adjustments) = serde_json::from_str(&adjustments.try_to_string(env)?) else { return Ok(0) };
-        let Ok(table) = table_for(&adjustments, table) else { return Ok(0) };
+        let Ok(cube) = table_for(&adjustments, table) else { return Ok(0) };
         let size = usize::try_from(size).ok().filter(|size| (2..=Lut::SIZE).contains(size)).ok_or(Error::Rows)?;
         let space = space(is_display_p3);
         let light = if light == 0 { None } else { Some(LIGHTS.get(light)?) };
         let detail = if detail == 0 { None } else { Some(DETAILS.get(detail)?) };
-        let Some(lut) = draw::lut(&adjustments, table, space, size) else { return Ok(0) };
-        Ok(DEVELOPMENTS.keep(Development { adjustments, space, lut, light, detail }))
+        let brightness = if brightness == 0 { None } else { Some(BRIGHTNESSES.get(brightness)?) };
+        let Some(lut) = draw::lut(&adjustments, cube, space, size) else { return Ok(0) };
+        let masks: Vec<Mask> = if places == 0 { Vec::new() } else { masks::read(env, &masks)? };
+        let needs = Needs::of(&adjustments, &masks);
+        let layers = if masks.is_empty() {
+            Some(Vec::new())
+        } else {
+            PLACES.get(places)?.layers(&masks, &adjustments, space, size, table)
+        };
+        let Some(masks) = layers else { return Ok(0) };
+        Ok(DEVELOPMENTS.keep(Development { adjustments, space, lut, masks, needs, light, detail, brightness }))
     }
 
     /// Changes rows of the photo in place.
@@ -356,20 +420,23 @@ exported! { "elea.engine.Native"
         let rows = Rows::new(row..row.saturating_add(rows), width, height)?;
         let mut bytes = rows.read(env, &pixels)?;
         let development = DEVELOPMENTS.get(development)?;
-        let Development { adjustments, space, lut, .. } = &*development;
-        let recipe = Recipe { adjustments, space: *space, lut, masks: &[], maps: development.maps()? };
+        let Development { adjustments, space, lut, masks, .. } = &*development;
+        let recipe = Recipe { adjustments, space: *space, lut, masks, maps: development.maps()? };
         draw::develop_rows(&mut bytes, rows.first, rows.full, recipe);
         pixels.set_region(env, 0, bytemuck::cast_slice(&bytes))?;
         Ok(())
     }
 
-    /// The table as a texture: the places along a side, then the colours.
-    fn table<'local>(env, development: jlong, width: jint) -> JByteArray<'local> {
+    /// A table as a texture, that of the photo for 0 and then those of the masks that change something: the places along a
+    /// side, then the colours.
+    fn table<'local>(env, development: jlong, index: jint, width: jint) -> JByteArray<'local> {
         let width = usize::try_from(width).ok().filter(|width| *width > 0).ok_or(Error::Rows)?;
         let development = DEVELOPMENTS.get(development)?;
+        let mut luts = iter::once(&development.lut).chain(development.masks.iter().map(MaskLayer::lut));
+        let lut = usize::try_from(index).ok().and_then(|index| luts.nth(index)).ok_or(Error::Mask)?;
         #[expect(clippy::cast_possible_truncation, reason = "halves are less exact still")]
-        let shaper = development.lut.shaper().iter().map(|place| [*place as f32; 3]);
-        let texels = shaper.chain(development.lut.values().iter().copied()).map(opaque);
+        let shaper = lut.shaper().iter().map(|place| [*place as f32; 3]);
+        let texels = shaper.chain(lut.values().iter().copied()).map(opaque);
         Ok(env.byte_array_from_slice(&texture(texels, width))?)
     }
 

@@ -170,8 +170,11 @@ public class Development private constructor(
         rows: Rows,
     ): Unit = Native.develop(number, pixels, rows.first, rows.count, rows.width, rows.height)
 
-    /** The table, for drawing on a graphics card: 257 places along a side, then the colours, red first and blue last. */
-    public fun texture(): Texture = Texture(TABLE_WIDTH, Native.table(number, TABLE_WIDTH))
+    /**
+     * The table, for drawing on a graphics card: 257 places along a side, then the colours, red first and blue last. That
+     * of the photo comes first, and then those of the masks that change something.
+     */
+    public fun texture(index: Int = 0): Texture = Texture(TABLE_WIDTH, Native.table(number, index, TABLE_WIDTH))
 
     override fun close(): Unit = Native.closeDevelopment(number)
 
@@ -190,7 +193,7 @@ public class Development private constructor(
         /**
          * What [adjustments], in the JSON of the server, do to a photo in this [space], but for a [Vignette], [Grain]
          * and what a map is missing for. Null with a look or a form of them the app does not know, and without the
-         * [table] their look needs. Takes a while.
+         * [table] their look needs. With the [masks] of the photo it is for that alone. Takes a while.
          */
         public fun of(
             adjustments: String,
@@ -199,6 +202,7 @@ public class Development private constructor(
             detail: DetailMap?,
             table: LookTable? = null,
             fineness: Fineness = Fineness.FINE,
+            masks: PhotoMasks? = null,
         ): Development? =
             Native
                 .development(
@@ -208,12 +212,15 @@ public class Development private constructor(
                     light?.number ?: 0,
                     detail?.number ?: 0,
                     table?.number ?: 0,
+                    masks?.let { FORMAT.encodeToString(it.masks) },
+                    masks?.places?.number ?: 0,
+                    masks?.brightness?.number ?: 0,
                 ).takeIf { it != 0L }
                 ?.let(::Development)
     }
 }
 
-private val Space.isDisplayP3 get() = this == Space.DISPLAY_P3
+internal val Space.isDisplayP3 get() = this == Space.DISPLAY_P3
 
 /** `crates/android`. Whatever fails there arrives as a [RuntimeException]. */
 internal object Native {
@@ -299,6 +306,9 @@ internal object Native {
         light: Long,
         detail: Long,
         table: Long,
+        masks: String?,
+        places: Long,
+        brightness: Long,
     ): Long
 
     @JvmStatic
@@ -314,6 +324,7 @@ internal object Native {
     @JvmStatic
     external fun table(
         development: Long,
+        index: Int,
         width: Int,
     ): ByteArray
 
@@ -603,6 +614,117 @@ internal object Native {
         stage: String,
         side: Int,
         table: Long,
+    ): ByteArray
+
+    @JvmStatic
+    external fun brightness(
+        width: Int,
+        height: Int,
+        isDisplayP3: Boolean,
+    ): Long
+
+    @JvmStatic
+    external fun surveyBrightness(
+        brightness: Long,
+        pixels: ByteArray,
+        row: Int,
+        rows: Int,
+        width: Int,
+        height: Int,
+    )
+
+    @JvmStatic
+    external fun brightnessWidth(brightness: Long): Int
+
+    @JvmStatic
+    external fun brightnessMap(brightness: Long): ByteArray
+
+    @JvmStatic
+    external fun closeBrightness(brightness: Long)
+
+    @JvmStatic
+    external fun newMask(
+        isCircle: Boolean,
+        geometry: String,
+        width: Int,
+        height: Int,
+    ): String
+
+    @JvmStatic
+    external fun draggedMask(
+        mask: String,
+        grip: Int,
+        x: Double,
+        y: Double,
+    ): String
+
+    @JvmStatic
+    external fun turnedMask(
+        mask: String,
+        degrees: Double,
+    ): String
+
+    @JvmStatic
+    external fun maskOutline(
+        mask: String,
+        geometry: String,
+        width: Int,
+        height: Int,
+        reach: Double,
+    ): DoubleArray
+
+    @JvmStatic
+    external fun maskEdge(
+        mask: String,
+        x: Double,
+        y: Double,
+    ): DoubleArray
+
+    @JvmStatic
+    external fun brushRadius(
+        size: Double,
+        long: Double,
+    ): Double
+
+    @JvmStatic
+    external fun strokeRoom(
+        masks: String,
+        index: Int,
+    ): Int
+
+    @JvmStatic
+    external fun strokeAlong(
+        path: DoubleArray,
+        radius: Double,
+        softness: Double,
+        erases: Boolean,
+        most: Int,
+    ): String?
+
+    @JvmStatic
+    external fun maskPlaces(
+        width: Int,
+        height: Int,
+    ): Long
+
+    @JvmStatic
+    external fun closeMaskPlaces(places: Long)
+
+    @JvmStatic
+    external fun coverageWidth(places: Long): Int
+
+    @JvmStatic
+    external fun coverage(
+        places: Long,
+        mask: String,
+    ): ByteArray
+
+    @JvmStatic
+    external fun maskArea(
+        places: Long,
+        mask: String,
+        stroke: String?,
+        brightness: Long,
     ): ByteArray
 
     @JvmStatic
