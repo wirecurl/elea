@@ -1,15 +1,22 @@
 package elea.android.ui.photos.edit
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import androidx.compose.runtime.BroadcastFrameClock
+import elea.core.Gradient
+import elea.core.Mask
+import elea.core.PhotoDraft
 import elea.core.PhotoSize
+import elea.core.Place
 import elea.engine.Colour
 import elea.engine.LookTable
 import elea.engine.Setting
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -40,6 +47,17 @@ class DarkroomTest {
         ) = Unit
     }
 
+    private data class Masked(
+        val masks: List<Mask>,
+    ) : Shown {
+        override fun drawOn(
+            canvas: Canvas,
+            matrix: Matrix,
+            size: PhotoSize,
+            scale: Float,
+        ) = Unit
+    }
+
     private class Fake : Developer {
         val made = mutableListOf<Drawn>()
         var prepared = 0
@@ -50,15 +68,19 @@ class DarkroomTest {
         }
 
         override fun develop(
-            colour: Colour,
+            recipe: Recipe,
             table: LookTable?,
             isExact: Boolean,
         ): Shown? {
+            val (colour, masks) = recipe
+            if (masks.isNotEmpty()) return Masked(masks)
             val drawn = Drawn(colour[Setting.EXPOSURE], isExact)
             made += drawn
             val lacksTable = LookTable.neededBy(colour.adjustments) != table?.sha256
             return drawn.takeIf { it.exposure < 5 && !lacksTable }
         }
+
+        override fun draw(area: MaskArea): Bitmap = error("nobody asks for one")
 
         override fun close() {
             isClosed = true
@@ -94,7 +116,7 @@ class DarkroomTest {
                 opened += 1
                 developer
             }
-        backgroundScope.launch(frames) { room.develop(colours) }
+        backgroundScope.launch(frames) { room.develop(colours.map(::Recipe)) }
         runCurrent()
         return room
     }
@@ -159,7 +181,7 @@ class DarkroomTest {
             val pixels = MutableStateFlow(0)
             colours.value = exposure(1.0)
             val room = Darkroom(plain, ::find, StandardTestDispatcher(testScheduler)) { developer }
-            backgroundScope.launch(frames) { room.develop(colours, pixels) }
+            backgroundScope.launch(frames) { room.develop(colours.map(::Recipe), pixels) }
             advanceTimeBy(200)
             assertEquals(1, developer.made.count { it.isExact })
             pixels.value = 1
@@ -175,20 +197,20 @@ class DarkroomTest {
             val slow =
                 object : Developer by developer {
                     override fun develop(
-                        colour: Colour,
+                        recipe: Recipe,
                         table: LookTable?,
                         isExact: Boolean,
                     ): Shown? {
                         // The finger moves on while it is drawn.
-                        if (isExact && colour == exposure(1.0)) {
+                        if (isExact && recipe.colour == exposure(1.0)) {
                             colours.value = exposure(3.0)
                             runCurrent()
                         }
-                        return developer.develop(colour, table, isExact)
+                        return developer.develop(recipe, table, isExact)
                     }
                 }
             val room = Darkroom(plain, ::find, StandardTestDispatcher(testScheduler)) { slow }
-            backgroundScope.launch(frames) { room.develop(colours) }
+            backgroundScope.launch(frames) { room.develop(colours.map(::Recipe)) }
             runCurrent()
             frame()
             advanceTimeBy(160)
@@ -241,12 +263,25 @@ class DarkroomTest {
     }
 
     @Test
+    fun `a photo without light and colour of its own is drawn where a mask gives it some`() =
+        runTest {
+            val mask = Mask(Gradient(Place(0.5, 0.1), Place(0.5, 0.4)), adjustments = mapOf("exposure" to 1.0))
+            val still = Step(PhotoDraft(PhotoSize(400, 300)), masks = listOf(mask.copy(adjustments = emptyMap())))
+            assertTrue("one that changes nothing yet is not worth it", still.recipe.isPlain)
+            val room = Darkroom(plain, ::find, StandardTestDispatcher(testScheduler)) { developer }
+            val step = still.copy(masks = still.masks + mask)
+            backgroundScope.launch(frames) { room.develop(flowOf(step.recipe)) }
+            runCurrent()
+            assertEquals(Masked(listOf(mask)), room.shown)
+        }
+
+    @Test
     fun `nothing is left open`() =
         runTest {
             val room = Darkroom(plain, ::find, StandardTestDispatcher(testScheduler)) { developer }
             assertNull(room.shown)
             colours.value = exposure(1.0)
-            val work = backgroundScope.launch(frames) { room.develop(colours) }
+            val work = backgroundScope.launch(frames) { room.develop(colours.map(::Recipe)) }
             runCurrent()
             assertFalse(developer.isClosed)
             work.cancel()
@@ -256,19 +291,20 @@ class DarkroomTest {
 
     @Test
     fun `the shader changes light by its place with the numbers of the server`() {
-        val constant = Regex("""const (?:float )?([A-Z]+)(?:: f32)? = (-?[0-9.]+);""")
+        val constant = Regex("""const (?:float )?([A-Z_]+)(?:: f(?:32|64))? = (-?[0-9.]+);""")
 
         fun constants(path: String) =
             constant.findAll(File(path).readText()).associate { it.groupValues[1] to it.groupValues[2].toFloat() }
         val server =
-            listOf("even", "grid", "detail", "local")
-                .map { constants("../../../crates/color/src/$it.rs") }
+            listOf("color/src/even", "color/src/grid", "color/src/detail", "color/src/local", "color/src/brightness")
+                .plus("protocol/src/adjustments")
+                .map { constants("../../../crates/$it.rs") }
                 .reduce { all, more ->
                     assertEquals("a name for two numbers", emptySet<String>(), all.keys intersect more.keys)
                     all + more
                 }
         val shader = constants("src/main/res/raw/develop.agsl")
-        assertEquals(20, shader.size)
+        assertEquals(22, shader.size)
         assertEquals(server.filterKeys { it in shader }, shader)
     }
 }

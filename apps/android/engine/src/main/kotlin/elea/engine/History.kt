@@ -1,5 +1,6 @@
 package elea.engine
 
+import elea.core.Mask
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -10,6 +11,7 @@ public data class Stage(
     val geometry: String,
     /** As [Colour.text]. */
     val colour: String,
+    val masks: List<Mask> = emptyList(),
     /** Whether this app knows all that shows. Otherwise nobody can go back to it here. */
     val isKnown: Boolean,
 ) {
@@ -168,6 +170,36 @@ public sealed interface Phrase {
     @Serializable
     @SerialName("grading")
     public data object Grading : Phrase
+
+    @Serializable
+    @SerialName("maskAdded")
+    public data class MaskAdded(
+        val mask: MaskName,
+    ) : Phrase
+
+    @Serializable
+    @SerialName("maskRemoved")
+    public data class MaskRemoved(
+        val mask: MaskName,
+    ) : Phrase
+
+    /** The [value] a setting of the [mask] has now. */
+    @Serializable
+    @SerialName("maskAmount")
+    public data class MaskAmount(
+        val mask: MaskName,
+        @SerialName("setting") private val number: Int,
+        val value: Double,
+    ) : Phrase {
+        public val setting: Setting get() = Setting.entries[number]
+    }
+
+    /** In where it is. */
+    @Serializable
+    @SerialName("maskChanged")
+    public data class MaskChanged(
+        val mask: MaskName,
+    ) : Phrase
 }
 
 /** Which style it is and how strong. */

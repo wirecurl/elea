@@ -29,6 +29,10 @@
     <string name="history_preset">Preset „%1$s“</string>
     <string name="history_preset_unnamed">Preset</string>
     <string name="history_unfitted">nicht angepasst</string>
+    <string name="history_mask_added">%1$s hinzugefügt</string>
+    <string name="history_mask_removed">%1$s entfernt</string>
+    <string name="history_mask_changed">%1$s geändert</string>
+    <string name="history_mask_amount">%1$s: %2$s %3$s</string>
     <string name="history_copied">Licht und Farbe eines anderen Fotos</string>
     <string name="history_copied_style">%1$s, von einem anderen Foto</string>
     <string name="history_reset">Zurückgesetzt</string>

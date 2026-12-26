@@ -1,11 +1,14 @@
 // Light and colour of a photo while they are changed: the table of `crates/color/src/lut.rs`, and before it what depends
-// on the place, as in `crates/color/src/local.rs` and `even.rs`, whose numbers a test compares.
+// on the place, as in `crates/color/src/local.rs`, `even.rs` and `mask.rs`, whose numbers a test compares.
 
 uniform shader photo;
 uniform shader table;
 uniform shader map;
 uniform shader areas;
 uniform shader fine;
+uniform shader brightness;
+// Three masks in the colours, and the next ones below them.
+uniform shader coverage;
 // Where the first pixel of it lies on the photo, from 0 to 1, and how far one goes on along a row and a column.
 uniform float2 corner;
 uniform float2 across;
@@ -13,12 +16,19 @@ uniform float2 down;
 uniform float2 mapSize;
 uniform float2 areasSize;
 uniform float2 fineSize;
+uniform float2 brightnessSize;
+uniform float2 coverageSize;
 uniform float tableSize;
 // 0 to 1
 uniform float evenLight;
-uniform float exposure;
-// Texture, clarity and dehazing, -1 to 1.
-uniform float3 detail;
+// Texture, clarity and dehazing, -1 to 1, and exposure.
+uniform float4 amounts;
+// How many times three masks there are.
+uniform int planes;
+// The ends of their brightness ranges, and what each adds to the amounts.
+uniform float3 low[3];
+uniform float3 high[3];
+uniform float4x4 more[3];
 // The light in the haze, and how many stops the photo gets darker without it.
 uniform float4 haze;
 // Of the space the photo and the table are in.
@@ -47,24 +57,27 @@ const float EDGE = 0.15;
 const float TINTED = 0.6;
 const float REPAID = 0.6;
 const float HAZED = 0.3;
+const float FADING = 0.2;
+const float MAX_EXPOSURE = 5.0;
 
-vec3 texel(int index)
+// Of the table that begins at so many texels from the left: that of the photo comes first, then those of the masks.
+vec3 texel(int index, int left)
 {
     int row = index / SHAPER;
-    return table.eval(vec2(float(index - row * SHAPER), float(row)) + 0.5).rgb;
+    return table.eval(vec2(float(left + index - row * SHAPER), float(row)) + 0.5).rgb;
 }
 
-vec3 colorAt(ivec3 cell)
+vec3 colorAt(ivec3 cell, int left)
 {
     int size = int(tableSize);
-    return texel(SHAPER + 1 + cell.r + size * (cell.g + size * cell.b));
+    return texel(SHAPER + 1 + cell.r + size * (cell.g + size * cell.b), left);
 }
 
-float shape(float channel)
+float shape(float channel, int left)
 {
     float place = channel * float(SHAPER);
     int index = int(min(floor(place), float(SHAPER - 1)));
-    return mix(texel(index).r, texel(index + 1).r, place - float(index));
+    return mix(texel(index, left).r, texel(index + 1, left).r, place - float(index));
 }
 
 vec3 decode(vec3 color)
@@ -86,18 +99,18 @@ vec4 clear(vec4 light, vec4 air, float more)
     return light - veil * light / sqrt(sqrt(light * light * light * light + dense * dense * dense * dense + 1e-12));
 }
 
-vec3 cleared(vec3 light, float area, vec4 cell)
+vec3 cleared(vec3 light, float amount, float area, vec4 cell)
 {
-    if (detail.z <= 0.0)
-        return mix(light, haze.rgb, HAZED * -detail.z);
-    float part = CLEARED * detail.z * clamp(cell.z * area + cell.w, 0.0, 1.0);
+    if (amount <= 0.0)
+        return mix(light, haze.rgb, HAZED * -amount);
+    float part = CLEARED * amount * clamp(cell.z * area + cell.w, 0.0, 1.0);
     float whole = dot(light, luminance);
     vec4 without = clear(vec4(light, whole), vec4(haze.rgb, dot(haze.rgb, luminance)), part / (1.0 - part));
     return mix(light * without.a / (whole + 1e-6), without.rgb, TINTED);
 }
 
 // How many stops a pixel gets by its detail.
-float detailed(float off, vec2 close)
+float detailed(vec3 detail, float off, vec2 close)
 {
     float clearer = detail.y * CLARITY * off / sqrt(1.0 + (off / CLEAR) * (off / CLEAR));
     float finer = detail.x * (detail.x > 0.0 ? TEXTURE : SMOOTHED) * COARSE * (close.x * 255.0 - 128.0) / 127.0;
@@ -107,7 +120,7 @@ float detailed(float off, vec2 close)
 }
 
 // How many stops a pixel gets by the light of the area around it, which follows from its own.
-float evened(float own, vec3 cell)
+float evened(float own, float exposure, vec3 cell)
 {
     float area = cell.x * own + cell.y;
     float seen = area + exposure;
@@ -116,29 +129,26 @@ float evened(float own, vec3 cell)
     return evenLight * (shown - HOLD * smoothstep(0.0, HIGH, seen));
 }
 
-vec3 local(vec3 color, vec2 at)
+// The colour of light that gets so many stops, in a photo with this exposure.
+vec3 lit(vec3 light, float stops, float exposure)
 {
-    vec3 light = decode(color);
-    vec2 place = corner + at.x * across + at.y * down;
-    float own = log2(dot(light, luminance) + BLACK) - MIDDLE;
-    float more = 0.0;
-    if (detail != vec3(0.0)) {
-        vec4 cell = areas.eval(place * areasSize);
-        float area = cell.x * own + cell.y;
-        more += detailed(own - area, fine.eval(place * fineSize).rg);
-        light = cleared(light, area, cell);
-    }
-    if (evenLight > 0.0)
-        more += evened(own, map.eval(place * mapSize).rgb);
-    float gain = exp2(more);
+    float gain = exp2(stops);
     float most = min(max(light.r, max(light.g, light.b)) * exp2(exposure), 1.0);
     return encode(min(light * gain / (1.0 + most * (gain - 1.0)), 1.0));
 }
 
-// Between the four corners of the tetrahedron of a cell that a colour lies in.
-vec3 lookedUp(vec3 color)
+// How much there is of three masks at a place, wherever it is how bright.
+vec3 covered(int plane, vec2 place)
 {
-    vec3 place = vec3(shape(color.r), shape(color.g), shape(color.b)) * (tableSize - 1.0);
+    float height = coverageSize.y / float(planes);
+    vec2 cell = vec2(place.x * coverageSize.x, clamp(place.y * height, 0.5, height - 0.5) + float(plane) * height);
+    return coverage.eval(cell).rgb;
+}
+
+// Between the four corners of the tetrahedron of a cell that a colour lies in.
+vec3 lookedUp(vec3 color, int left)
+{
+    vec3 place = vec3(shape(color.r, left), shape(color.g, left), shape(color.b, left)) * (tableSize - 1.0);
     ivec3 start = ivec3(min(floor(place), vec3(tableSize - 2.0)));
     vec3 p = place - vec3(start);
     ivec3 one;
@@ -171,15 +181,56 @@ vec3 lookedUp(vec3 color)
         two = ivec3(0, 1, 1);
         parts = p.bgr;
     }
-    return colorAt(start) * (1.0 - parts.x) + colorAt(start + one) * (parts.x - parts.y)
-        + colorAt(start + two) * (parts.y - parts.z) + colorAt(start + 1) * parts.z;
+    return colorAt(start, left) * (1.0 - parts.x) + colorAt(start + one, left) * (parts.x - parts.y)
+        + colorAt(start + two, left) * (parts.y - parts.z) + colorAt(start + 1, left) * parts.z;
 }
 
 half4 main(float2 at)
 {
-    vec3 color = photo.eval(at).rgb;
-    if (evenLight > 0.0 || detail != vec3(0.0))
-        color = local(color, at);
-    color = clamp(lookedUp(color), 0.0, 1.0);
+    vec3 pixel = photo.eval(at).rgb;
+    vec2 place = corner + at.x * across + at.y * down;
+    vec3 light = decode(pixel);
+    float whole = dot(light, luminance);
+    vec4 here = amounts;
+    vec3 parts[3];
+    if (planes > 0) {
+        vec2 cell = brightness.eval(place * brightnessSize).xy;
+        float bright = clamp(cell.x * sqrt(whole) + cell.y, 0.0, 1.0);
+        for (int plane = 0; plane < 3; plane++) {
+            if (plane >= planes)
+                break;
+            parts[plane] = covered(plane, place) * smoothstep(0.0, 1.0, 1.0 + (bright - low[plane]) / FADING)
+                * (1.0 - smoothstep(0.0, 1.0, (bright - high[plane]) / FADING));
+            here += more[plane] * vec4(parts[plane], 0.0);
+        }
+        here = clamp(here, vec4(-1.0, -1.0, -1.0, -MAX_EXPOSURE), vec4(1.0, 1.0, 1.0, MAX_EXPOSURE));
+    }
+    bool changes = evenLight > 0.0 || here.xyz != vec3(0.0);
+    float stops = 0.0;
+    if (changes) {
+        float own = log2(whole + BLACK) - MIDDLE;
+        if (here.xyz != vec3(0.0)) {
+            vec4 cell = areas.eval(place * areasSize);
+            float area = cell.x * own + cell.y;
+            stops += detailed(here.xyz, own - area, fine.eval(place * fineSize).rg);
+            light = cleared(light, here.z, area, cell);
+        }
+        if (evenLight > 0.0)
+            stops += evened(own, here.w, map.eval(place * mapSize).rgb);
+    }
+    vec3 plain = lookedUp(changes ? lit(light, stops, amounts.w) : pixel, 0);
+    vec3 color = plain;
+    for (int plane = 0; plane < 3; plane++) {
+        if (plane >= planes)
+            break;
+        for (int channel = 0; channel < 3; channel++) {
+            float part = parts[plane][channel];
+            if (part > 0.0) {
+                vec3 given = changes ? lit(light, stops, amounts.w + more[plane][channel].w) : pixel;
+                color += part * (lookedUp(given, (1 + 3 * plane + channel) * SHAPER) - plain);
+            }
+        }
+    }
+    color = clamp(color, 0.0, 1.0);
     return half4(half3(fromLinearSrgb(toSrgb * decode(color))), 1.0);
 }

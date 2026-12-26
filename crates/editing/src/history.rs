@@ -156,6 +156,11 @@ impl Stage {
         &self.colour
     }
 
+    #[must_use]
+    pub fn masks(&self) -> &[Mask] {
+        &self.masks
+    }
+
     /// The middle of the photo as a square of `side` pixels, in the state it was in. `room` is that of the photo, and
     /// `lut` makes tables as for [`Development::new`].
     pub fn tile(

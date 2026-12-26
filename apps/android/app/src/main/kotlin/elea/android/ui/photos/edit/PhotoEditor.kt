@@ -216,7 +216,7 @@ internal fun rememberDarkroom(
         // The graphics chip takes the pixels of the photo anew with each frame.
         val isLive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val pixels = if (isLive) flowOf(null) else snapshotFlow { photo.negative.closeUp }
-        darkroom.develop(snapshotFlow { state.colour.withoutFinish() }, pixels)
+        darkroom.develop(snapshotFlow { state.now.recipe }, pixels)
     }
     return darkroom
 }
@@ -297,7 +297,8 @@ internal fun rememberEditorState(
 ): EditorState =
     rememberSaveable(asset.key, saver = EditorState.Saver) {
         val draft = PhotoDraft.of(asset.edit?.settings ?: PhotoEdit.NONE, photo.size)
-        EditorState(Step(draft, asset.edit?.colour?.let(Colour::of) ?: Colour.PLAIN))
+        val colour = asset.edit?.colour?.let(Colour::of) ?: Colour.PLAIN
+        EditorState(Step(draft, colour, asset.edit?.masks.orEmpty()))
     }
 
 /** Follows the finger on its way back with [onMove], from 0 to 1, and ends with [onBack] unless that is called off. */

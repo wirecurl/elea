@@ -41,7 +41,7 @@ impl Edits {
     #[must_use]
     pub fn of_file(&self) -> Option<Picture> {
         match (&self.shown, self.file) {
-            (Some(shown), Some(_)) if !shown.is_of_a_later_version() => Some(Picture::Made(shown.clone())),
+            (Some(shown), Some(_)) if !shown.is_beyond_the_desktop() => Some(Picture::Made(shown.clone())),
             (None, _) => Some(Picture::File),
             _ => None,
         }

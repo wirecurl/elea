@@ -3,6 +3,7 @@ package elea.store
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import elea.core.Area
+import elea.core.Mask
 import elea.core.PhotoEdit
 import elea.core.PhotoSize
 import elea.core.photoSizeOf
@@ -27,10 +28,11 @@ import kotlin.math.roundToInt
 
 /** What a user does to how photos are shown. Their files stay as they are. */
 public sealed class EditChange {
-    /** Shows a photo as [edit] says and in this [colour], which is as [AssetEdit.colour]. */
+    /** Shows a photo as [edit] says and in this [colour], which is as [AssetEdit.colour], with these [masks]. */
     public data class Set(
         val edit: PhotoEdit,
         val colour: String,
+        val masks: List<Mask> = emptyList(),
         /** What led there since the edit the photo had, as the server takes it, for its history; null for nothing to tell. */
         val steps: String? = null,
     ) : EditChange()
@@ -106,6 +108,7 @@ public data class AssetEdit(
     val isAdjusted: Boolean,
     /** Light and colour: JSON with `adjustments` and `style` as the server has them, either left out when there is none. */
     val colour: String,
+    val masks: List<Mask>,
     val state: EditState,
 )
 
@@ -135,6 +138,7 @@ public class EditLight(
     public val adjustments: String,
     /** The table of the look among them, if it is an imported one. */
     public val table: ByteArray?,
+    public val masks: List<Mask>,
 )
 
 /** Draws photos as they are edited, which the phone does itself until the server has. */
@@ -167,9 +171,12 @@ internal class EditSettings private constructor(
     private val json: JsonObject,
     val edit: PhotoEdit,
 ) {
+    /** None also when a later app made some, which are then among what this one does not know. */
+    val masks: List<Mask> = json[MASKS]?.let(Mask::allKnown).orEmpty()
+
     /** What this app does not know: beside the settings, and in those that are made of several numbers. */
     private val others =
-        mapOf("" to json - KNOWN - COLOUR) +
+        mapOf("" to json - KNOWN - COLOUR - setOfNotNull(MASKS.takeIf { masks.isNotEmpty() || json[it].isEmpty })) +
             PARTS.mapValues { (name, known) -> (json[name] as? JsonObject)?.minus(known).orEmpty() }
 
     /** Light and colour, as they came. */
@@ -179,8 +186,9 @@ internal class EditSettings private constructor(
 
     val isAdjusted: Boolean get() = adjustments != null
 
-    /** Light and colour, in the JSON of the server. */
-    val light: String? get() = adjustments?.toString()
+    /** Light and colour of the photo in the JSON of the server; null when neither they nor a mask change any. */
+    val light: String?
+        get() = adjustments?.toString() ?: if (masks.isEmpty()) null else "{}"
 
     /** The table that drawing them needs, by its SHA-256; null when it needs none. */
     val table: String? get() = (adjustments?.member(LOOK)?.get(LUT) as? JsonPrimitive)?.contentOrNull
@@ -214,13 +222,17 @@ internal class EditSettings private constructor(
         return EditSettings(JsonObject(json - COLOUR + fields), edit)
     }
 
+    /** The same with these [masks]. As with a perspective, it says so when there are none. */
+    fun with(masks: List<Mask>): EditSettings =
+        EditSettings(JsonObject(json + (MASKS to Json.encodeToJsonElement(masks))), edit)
+
     /**
      * By how many quarters the picture of [other] is turned clockwise to be the one of this, whatever their light and
      * colour; null if that is not all.
      */
     fun turnsFrom(other: EditSettings): Int? = if (others == other.others) edit.turnsFrom(other.edit) else null
 
-    fun hasLightOf(other: EditSettings): Boolean = adjustments == other.adjustments
+    fun hasLightOf(other: EditSettings): Boolean = adjustments == other.adjustments && masks == other.masks
 
     fun isLike(other: EditSettings): Boolean =
         turnsFrom(other) == 0 && hasLightOf(other) && json[STYLE] == other.json[STYLE]
@@ -228,6 +240,7 @@ internal class EditSettings private constructor(
     companion object {
         private const val CROP = "crop"
         const val PERSPECTIVE = "perspective"
+        const val MASKS = "masks"
         private const val ADJUSTMENTS = "adjustments"
         private const val STYLE = "style"
         private val COLOUR = setOf(ADJUSTMENTS, STYLE)
@@ -247,13 +260,17 @@ internal class EditSettings private constructor(
 
         private fun JsonElement.member(name: String) = ((this as? JsonObject)?.get(name) as? JsonObject).orEmpty()
 
+        private val JsonElement?.isEmpty: Boolean get() = this == null || this == JsonArray(emptyList())
+
         /** [light] is as [EditSettings.light] gives it. */
         fun of(
             edit: PhotoEdit,
             light: String? = null,
+            masks: List<Mask> = emptyList(),
         ): EditSettings {
             val adjustments = light?.let { mapOf(ADJUSTMENTS to Json.parseToJsonElement(it)) }.orEmpty()
-            return EditSettings(JsonObject(adjustments), edit).with(edit)
+            val settings = EditSettings(JsonObject(adjustments), edit).with(edit)
+            return if (masks.isEmpty()) settings else settings.with(masks)
         }
 
         /** The [settings] and the [style] of the server as [of] takes them. */
@@ -284,8 +301,9 @@ internal class Redrawn(
     val edit: PhotoEdit,
     /** Whether [edit] is about the photo's file, rather than about the picture the server shows of it. */
     val isOfFile: Boolean,
-    /** The light and colour to give the file; null for none or what the phone cannot draw. */
+    /** The light and colour to give the file with its [masks]; null for none or what the phone cannot draw. */
     val light: String? = null,
+    val masks: List<Mask> = emptyList(),
     /** The table that needs, by its SHA-256; null when it needs none. */
     val table: String? = null,
 )
@@ -308,14 +326,14 @@ private class Editing(
         if (!isQueued && state == EditState.FAILED) return null
         val wanted = wanted.orNone()
         val light = wanted.light?.takeIf { wanted.table == null || hasTable }
-        val lacksLight = wanted.isAdjusted && light == null
+        val lacksLight = wanted.light != null && light == null
         val turns = shown?.takeIf { lacksLight || wanted.hasLightOf(it) }?.let(wanted::turnsFrom)
         return when {
             turns == 0 -> null
             turns != null -> Redrawn(PhotoEdit(quarterTurns = turns), isOfFile = !isRendered)
             !wanted.isKnown -> null
             lacksLight && shown == null -> null
-            else -> litFrom(shown, wanted) ?: Redrawn(wanted.edit, isOfFile = true, light)
+            else -> litFrom(shown, wanted) ?: Redrawn(wanted.edit, isOfFile = true, light, wanted.masks)
         }
     }
 
@@ -324,7 +342,7 @@ private class Editing(
         shown: EditSettings?,
         wanted: EditSettings,
     ): Redrawn? =
-        if (isRendered && shown != null && wanted.isAdjusted && wanted.hasLightOf(shown)) {
+        if (isRendered && shown != null && wanted.light != null && wanted.hasLightOf(shown)) {
             wanted.edit.after(shown.edit)?.let { Redrawn(it, isOfFile = false) }
         } else {
             null
@@ -348,7 +366,14 @@ private fun editingOf(row: SQLiteStatement): Editing {
     val isQueued = row.getLong(4) == 1L
     val isRendered = row.getLong(2) == 1L
     return Editing(
-        wanted = row.textOrNull(if (isQueued) 5 else 0)?.let(EditSettings::of),
+        wanted =
+            if (isQueued) {
+                row.textOrNull(5)?.let(EditSettings::of)?.orNull()
+            } else {
+                row
+                    .textOrNull(0)
+                    ?.let(EditSettings::of)
+            },
         isQueued = isQueued,
         state = row.textOrNull(1)?.let { text -> EditState.entries.firstOrNull { it.text == text } },
         isRendered = isRendered,
@@ -370,7 +395,7 @@ internal fun readEdit(
     val editing = readEditing(connection, id) ?: return null
     val wanted = editing.wanted ?: return null
     val state = if (editing.isQueued) EditState.PENDING else editing.state ?: EditState.PENDING
-    return AssetEdit(wanted.edit, wanted.isKnown, wanted.isAdjusted, wanted.colour, state)
+    return AssetEdit(wanted.edit, wanted.isKnown, wanted.isAdjusted, wanted.colour, wanted.masks, state)
 }
 
 /** What the phone draws of the asset with this [id]; null when it shows what the server has. */
@@ -381,7 +406,7 @@ internal fun readRedrawn(
     connection
         .query("SELECT settings, of_file FROM redrawn WHERE asset_id = ?", id) {
             val settings = EditSettings.of(it.getText(0))
-            Redrawn(settings.edit, isOfFile = it.getLong(1) == 1L, settings.light, settings.table)
+            Redrawn(settings.edit, isOfFile = it.getLong(1) == 1L, settings.light, settings.masks, settings.table)
         }.firstOrNull()
 
 /** The size the server gives the picture of an asset. */
@@ -502,7 +527,7 @@ internal class EditOverlay(
                 .rows(::editingOf)
                 .firstOrNull()
                 ?.redrawn() ?: return
-        val settings = EditSettings.of(redrawn.edit, redrawn.light).text
+        val settings = EditSettings.of(redrawn.edit, redrawn.light, redrawn.masks).text
         val size = (if (redrawn.isOfFile) readFileSize(connection, assetId) else readShownSize(connection, assetId))
         val shown = size?.let(redrawn.edit::sizeOf)
         putAside.again(assetId, settings, redrawn.isOfFile)
@@ -534,13 +559,16 @@ internal fun enqueue(
             if (after.orNone().isLike(before.orNone()) && !again) null else EditUndo.Replaced(id, before, after)
         }
     return queue(connection, replaced, MAX_COMMAND_ASSETS) { photos ->
+        val field = change.field(photos)
+        // An edit that ends at the file says of what there is none. One of an earlier app did not say it of masks.
+        val none = if (field == Field.PHOTO_EDIT) EditSettings.of(PhotoEdit.NONE).with(emptyList<Mask>()) else null
         insert(
             connection,
-            change.field(photos),
+            field,
             value = true,
             assetIds = photos.map { it.asset },
             quarterTurns = (change as? EditChange.Turn)?.quarters?.mod(4),
-            edits = photos.map { it.asset to it.after },
+            edits = photos.map { it.asset to (it.after ?: none) },
             steps = (change as? EditChange.Set)?.steps,
             style = (change as? EditChange.Paste)?.let { replacing(it.colour) },
         )
@@ -606,7 +634,8 @@ internal fun restyle(
         }
     val overtaken =
         there.filterNot { (_, now, photo) ->
-            now.orNone().isLike(photo.before.run { EditSettings.of(edit).with(colour) })
+            // Its masks stay whatever its style is.
+            now.orNone().isLike(photo.before.run { EditSettings.of(edit).with(colour).with(now.orNone().masks) })
         }
     if (overtaken.isNotEmpty()) return Restyling.Overtaken(overtaken.map { (_, _, photo) -> photo.before.key })
     val replaced =
@@ -671,7 +700,11 @@ private fun EditChange.of(before: EditSettings?): EditSettings? =
     when (this) {
         is EditChange.Set -> {
             if (before?.isKnown == false) throw Impossible("unknown_edit")
-            before.orNone().with(edit).with(colour)
+            before
+                .orNone()
+                .with(edit)
+                .with(colour)
+                .with(masks)
         }
 
         is EditChange.Turn -> {
@@ -794,12 +827,17 @@ internal fun QueuedChange.editCommand(): JsonObject =
         }
     }
 
-/** This command without the word that there is no perspective, in the edit and in each of its steps. */
-internal fun JsonObject.withoutEmptyPerspective(): JsonObject {
+/** This command for a server of this [level], without the word that there is none of what it does not know. */
+internal fun JsonObject.knownTo(level: Int): JsonObject {
+    val unknown =
+        mapOf(EditSettings.PERSPECTIVE to PERSPECTIVE_SINCE, EditSettings.MASKS to MASKS_SINCE)
+            .filterValues { it > level }
+            .keys
+
     fun plain(holder: JsonObject): JsonObject {
         val edit = holder.getValue("edit").jsonObject
-        val isEmpty = (edit[EditSettings.PERSPECTIVE] as? JsonObject)?.isEmpty() == true
-        return if (isEmpty) JsonObject(holder + ("edit" to JsonObject(edit - EditSettings.PERSPECTIVE))) else holder
+        val gone = unknown.filter { edit[it] == JsonObject(emptyMap()) || edit[it] == JsonArray(emptyList()) }
+        return if (gone.isEmpty()) holder else JsonObject(holder + ("edit" to JsonObject(edit - gone.toSet())))
     }
     val steps = this["steps"]?.jsonArray?.map { plain(it.jsonObject) } ?: return plain(this)
     return JsonObject(plain(this) + ("steps" to JsonArray(steps)))

@@ -462,7 +462,7 @@ public class Library private constructor(
             }
         val own = if (redrawn.isOfFile) phone.unedited(key) else null
         val table = redrawn.table?.let { sha256 -> database.look { readTable(it, sha256) } }
-        val light = redrawn.light?.let { EditLight(it, table) }
+        val light = redrawn.light?.let { EditLight(it, table, redrawn.masks) }
         val picture =
             sources.firstNotNullOfOrNull(::kept)?.let { painter.draw(it, redrawn.edit, light, side) }
                 ?: own?.let { painter.draw(it, redrawn.edit, light, side) }
@@ -1241,13 +1241,13 @@ public class Library private constructor(
         put("command", command)
     }
 
-    /** The change as a command this server reads: one that knows no perspective refuses an edit that mentions one. */
+    /** The change as a command this server reads: one that knows no perspective or masks refuses an edit that mentions any. */
     private suspend fun commandOf(next: QueuedChange): JsonObject {
         val command = next.command()
         if (next.field != Field.PHOTO_EDIT) return command
         // Asked again as long as it knew none, since it may have been updated.
-        if (serverEditing.level.value < PERSPECTIVE_SINCE) serverEditing.refresh()
-        return if (serverEditing.level.value < PERSPECTIVE_SINCE) command.withoutEmptyPerspective() else command
+        if (serverEditing.level.value < MASKS_SINCE) serverEditing.refresh()
+        return command.knownTo(serverEditing.level.value)
     }
 
     /** Sends a change; throws when it cannot get through now. */

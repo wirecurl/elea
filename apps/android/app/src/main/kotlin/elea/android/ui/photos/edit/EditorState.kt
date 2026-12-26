@@ -7,24 +7,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.util.lerp
 import elea.android.ui.theme.Motion
-import elea.core.Area
 import elea.core.CropBox
 import elea.core.CropGrip
 import elea.core.CropRatio
-import elea.core.Perspective
+import elea.core.Mask
 import elea.core.PhotoDraft
-import elea.core.PhotoSize
 import elea.engine.Colour
-import java.io.ByteArrayOutputStream
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterInputStream
 import kotlin.math.min
 
 /** Where the pixels of the turned photo are on the screen. */
@@ -85,6 +79,7 @@ internal class EditorState(
     val isMoving: Boolean get() = live != null
     val draft: PhotoDraft get() = now.draft
     val colour: Colour get() = now.colour
+    val masks: List<Mask> get() = now.masks
     val canUndo: Boolean get() = trail.canUndo
     val canRedo: Boolean get() = trail.canRedo
 
@@ -114,8 +109,8 @@ internal class EditorState(
 
     val isOriginal: Boolean get() = now.isOriginal
 
-    /** Whether light and colour are those of the file. */
-    val isPlain: Boolean get() = colour == Colour.PLAIN
+    /** Whether light and colour are those of the file everywhere. */
+    val isPlain: Boolean get() = colour == Colour.PLAIN && masks.all { it.isNeutral }
 
     val placement: Placement
         get() {
@@ -146,6 +141,9 @@ internal class EditorState(
 
     /** Goes on to [colour] in one step. */
     fun change(colour: Colour) = change(now.copy(colour = colour))
+
+    /** Goes on to these [masks] in one step. */
+    fun change(masks: List<Mask>) = change(now.copy(masks = masks))
 
     /** Goes on to [step], once what a gesture made is one, too. */
     fun change(step: Step) = move { it.with(step) }
@@ -208,57 +206,8 @@ internal class EditorState(
     }
 
     companion object {
-        /** Numbers of a draft in [Saver]. */
-        private const val NUMBERS = 13
-
         val Saver: Saver<EditorState, Any> =
-            listSaver(
-                save = { state ->
-                    val trail = state.trail
-                    listOf(
-                        trail.at,
-                        trail.before.toIntArray(),
-                        trail.ahead.toIntArray(),
-                        trail.steps.flatMap { it.draft.numbers() }.toDoubleArray(),
-                        packed(trail.steps.map { it.colour.text }),
-                    )
-                },
-                restore = { (at, before, ahead, numbers, colours) ->
-                    val drafts = (numbers as DoubleArray).toList().chunked(NUMBERS).map(::draftOf)
-                    val steps =
-                        drafts.zip(unpacked(colours as ByteArray)) { draft, text -> Step(draft, Colour.of(text)) }
-                    EditorState(Trail(steps, (before as IntArray).toList(), at as Int, (ahead as IntArray).toList()))
-                },
-            )
-
-        /** Android ends an app that asks it to keep a megabyte, and what the steps are made of is much the same. */
-        private fun packed(texts: List<String>): ByteArray =
-            ByteArrayOutputStream()
-                .also { bytes ->
-                    DeflaterOutputStream(bytes).bufferedWriter().use { it.write(texts.joinToString("\n")) }
-                }.toByteArray()
-
-        private fun unpacked(bytes: ByteArray): List<String> =
-            InflaterInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }.split("\n")
-
-        private fun PhotoDraft.numbers(): List<Double> =
-            listOf(size.width, size.height, if (mirrored) 1 else 0, quarterTurns, ratio.ordinal, if (upright) 1 else 0)
-                .map(Int::toDouble) + listOf(straighten, perspective.vertical, perspective.horizontal) +
-                listOf(area.left, area.top, area.width, area.height)
-
-        private fun draftOf(numbers: List<Double>): PhotoDraft {
-            val (width, height, mirrored, quarterTurns, ratio) = numbers.map(Double::toInt)
-            return PhotoDraft(
-                PhotoSize(width, height),
-                mirrored == 1,
-                quarterTurns,
-                straighten = numbers[6],
-                Perspective(numbers[7], numbers[8]),
-                Area(numbers[9], numbers[10], numbers[11], numbers[12]),
-                CropRatio.entries[ratio],
-                upright = numbers[5] == 1.0,
-            )
-        }
+            Saver(save = { KeptTrail.save(it.trail) }, restore = { EditorState(KeptTrail.restore(it)) })
     }
 }
 

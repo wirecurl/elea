@@ -91,6 +91,10 @@
     <string name="edit_curve_left">Nach links</string>
     <string name="edit_curve_right">Nach rechts</string>
     <string name="edit_curve_hint">Tippen setzt einen Punkt, zweimal Tippen nimmt ihn weg.</string>
+    <string name="edit_mask_gradient">Linearer Verlauf</string>
+    <string name="edit_mask_circle">Kreis</string>
+    <string name="edit_mask_brush">Pinsel</string>
+    <string name="edit_mask_name">%1$s %2$s</string>
     <string name="edit_neutral">%1$s zurücksetzen</string>
     <string name="edit_crop">Zuschnitt</string>
     <string name="edit_percent">%1$s %%</string>

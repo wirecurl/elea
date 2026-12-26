@@ -1,9 +1,12 @@
 package elea.android.ui.photos.edit
 
 import android.content.res.Resources
+import androidx.annotation.StringRes
 import elea.android.R
 import elea.android.ui.photos.Labels
+import elea.core.MaskKind
 import elea.core.Tilt
+import elea.engine.MaskName
 import elea.engine.Phrase
 import elea.engine.StyleWords
 import elea.engine.Words
@@ -46,7 +49,36 @@ private fun Phrase.told(
         Phrase.Curve -> resources.getString(R.string.edit_curve)
         Phrase.Ranges -> resources.getString(R.string.edit_ranges)
         Phrase.Grading -> resources.getString(R.string.edit_grading)
+        is Phrase.MaskAdded -> resources.getString(R.string.history_mask_added, mask.told(resources, labels))
+        is Phrase.MaskRemoved -> resources.getString(R.string.history_mask_removed, mask.told(resources, labels))
+        is Phrase.MaskChanged -> resources.getString(R.string.history_mask_changed, mask.told(resources, labels))
+        is Phrase.MaskAmount -> amountOf(this, resources, labels)
     }
+
+internal val MaskKind.label: Int
+    @StringRes
+    get() =
+        when (this) {
+            MaskKind.GRADIENT -> R.string.edit_mask_gradient
+            MaskKind.CIRCLE -> R.string.edit_mask_circle
+            MaskKind.BRUSH -> R.string.edit_mask_brush
+        }
+
+private fun MaskName.told(
+    resources: Resources,
+    labels: Labels,
+) = resources.getString(R.string.edit_mask_name, resources.getString(kind.label), labels.number(number))
+
+private fun amountOf(
+    now: Phrase.MaskAmount,
+    resources: Resources,
+    labels: Labels,
+) = resources.getString(
+    R.string.history_mask_amount,
+    now.mask.told(resources, labels),
+    resources.getString(now.setting.label),
+    labels.amount(now.setting, now.value),
+)
 
 private fun copied(
     style: StyleWords?,

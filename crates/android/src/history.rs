@@ -1,7 +1,8 @@
 //! What a photo went through: the steps in the editor, which Kotlin keeps, and the edits the server has saved.
 
+use elea_editing::masks::{MaskKind, MaskName};
 use elea_editing::{EditorStep, Phrase, Settings, Stage, StyleWords, Version, Words, steps_of, words_of};
-use elea_protocol::{CropArea, Perspective, PhotoEdit};
+use elea_protocol::{CropArea, Mask, Perspective, PhotoEdit};
 use jni::Env;
 use jni::objects::{JByteArray, JString};
 use jni::sys::{jboolean, jint, jlong};
@@ -23,6 +24,8 @@ static HISTORIES: Held<Vec<Version>> = Held::new();
 struct Sent {
     geometry: String,
     colour: String,
+    #[serde(default)]
+    masks: Vec<Mask>,
     is_known: bool,
 }
 
@@ -38,12 +41,17 @@ impl Sent {
             "crop": { "left": left, "top": top, "width": width, "height": height },
             "perspective": geometry.tilt().unwrap_or_default(),
         });
-        Self { geometry: geometry.to_string(), colour: written(stage.colour()), is_known: stage.is_known }
+        Self {
+            geometry: geometry.to_string(),
+            colour: written(stage.colour()),
+            masks: stage.masks().to_vec(),
+            is_known: stage.is_known,
+        }
     }
 
     fn stage(&self) -> Result<Stage, Error> {
         let geometry = serde_json::from_str(&self.geometry).map_err(|_| Error::Edit)?;
-        let mut stage = Stage::new(geometry, read(&self.colour));
+        let mut stage = Stage::new(geometry, read(&self.colour)).with_masks(self.masks.clone());
         stage.is_known = self.is_known;
         Ok(stage)
     }
@@ -67,6 +75,15 @@ fn styled(StyleWords { preset, look, is_imported, is_correction, strength, exact
         "strength": strength,
         "isExact": exact,
     })
+}
+
+fn named(MaskName { kind, number }: &MaskName) -> Value {
+    let kind = match kind {
+        MaskKind::Gradient => "GRADIENT",
+        MaskKind::Circle => "CIRCLE",
+        MaskKind::Brush => "BRUSH",
+    };
+    json!({ "kind": kind, "number": number })
 }
 
 /// As `elea.engine.Phrase`.
@@ -102,10 +119,13 @@ fn phrase(phrase: &Phrase) -> Value {
         Phrase::Curve => plain("curve"),
         Phrase::Ranges => plain("ranges"),
         Phrase::Grading => plain("grading"),
-        // Only of masks, whose edits are of a later version for the app.
-        Phrase::MaskAdded(_) | Phrase::MaskRemoved(_) | Phrase::MaskAmount(..) | Phrase::MaskChanged(_) => {
-            plain("unknown")
+        Phrase::MaskAdded(name) => json!({ "type": "maskAdded", "mask": named(name) }),
+        Phrase::MaskRemoved(name) => json!({ "type": "maskRemoved", "mask": named(name) }),
+        Phrase::MaskAmount(name, setting, value) => {
+            let number = SETTINGS.iter().position(|counted| counted == setting);
+            json!({ "type": "maskAmount", "mask": named(name), "setting": number, "value": value })
         }
+        Phrase::MaskChanged(name) => json!({ "type": "maskChanged", "mask": named(name) }),
     }
 }
 
@@ -116,7 +136,7 @@ fn told(Words { phrases, more }: &Words) -> Value {
 /// As the server takes it.
 fn step(EditorStep { edit, preset }: &EditorStep) -> Value {
     let (edit, style) = Settings::to_send(edit.as_ref());
-    json!({ "edit": Settings::with_perspective(edit), "style": style, "name": preset })
+    json!({ "edit": Settings::telling_masks(Settings::with_perspective(edit)), "style": style, "name": preset })
 }
 
 exported! { "elea.engine.Native"

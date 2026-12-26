@@ -150,7 +150,7 @@ class PhotoEditsTest {
             runCurrent()
             assertEquals(
                 "a second tap is not another edit",
-                listOf("${EditChange.Set(turned, "{}", trail(turned).toSend())} of [1]"),
+                listOf("${EditChange.Set(turned, "{}", steps = trail(turned).toSend())} of [1]"),
                 store.done,
             )
             assertEquals(emptyList<EditMade>(), told)

@@ -4,12 +4,17 @@ import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import elea.core.Area
+import elea.core.BrightnessRange
+import elea.core.BrushStroke
 import elea.core.CropBox
 import elea.core.CropGrip
 import elea.core.CropRatio
+import elea.core.Gradient
+import elea.core.Mask
 import elea.core.PhotoDraft
 import elea.core.PhotoEdit
 import elea.core.PhotoSize
+import elea.core.Place
 import elea.core.Tilt
 import elea.engine.Colour
 import elea.engine.Section
@@ -146,6 +151,57 @@ class EditorStateTest {
         repeat(4) { back.undo() }
         assertEquals(start, back.draft)
         assertFalse(back.canUndo)
+    }
+
+    /** A mask of so many strokes with a hundred points each, no two of them alike. */
+    private fun painted(strokes: IntRange) =
+        Mask(
+            strokes =
+                strokes.map { stroke ->
+                    BrushStroke(0.1, 50.0, points = List(100) { Place(stroke.toDouble(), it / 97.0) })
+                },
+        )
+
+    private fun kept(state: EditorState): EditorState {
+        val saved = with(EditorState.Saver) { SaverScope { true }.save(state) }
+        return checkNotNull(EditorState.Saver.restore(checkNotNull(saved)))
+    }
+
+    @Test
+    fun `masks come back with the steps that made them`() {
+        val sky =
+            Mask(Gradient(Place(0.5, 0.1), Place(0.5, 0.4)), inverted = true, brightness = BrightnessRange(20.0, 90.0))
+        state.change(listOf(sky))
+        (1..30).forEach { state.change(listOf(sky.copy(adjustments = mapOf("tint" to 5.0)), painted(1..it))) }
+        state.undo()
+        assertEquals(state.trail, kept(state).trail)
+        assertEquals(29, kept(state).masks[1].strokes.size)
+    }
+
+    @Test
+    fun `when the steps are more than Android keeps, the photo stays as it is shown`() {
+        (1..199).forEach { step -> state.change(listOf(painted(step * 100..step * 100 + 20))) }
+        state.undo()
+        val back = kept(state)
+        assertEquals(state.masks, back.masks)
+        assertEquals("all but the photo as it was opened", 2, back.trail.steps.size)
+        back.undo()
+        assertEquals(start to emptyList<Mask>(), back.draft to back.masks)
+        repeat(300) { state.undo() }
+        assertEquals("opened is all there is", 1, kept(state).trail.steps.size)
+    }
+
+    @Test
+    fun `masks are light and colour, too`() {
+        state.change(listOf(painted(1..1)))
+        assertTrue("it changes nothing yet", state.isPlain && state.isChanged && !state.isOriginal)
+        state.change(state.masks.map { it.copy(adjustments = mapOf("exposure" to 1.0)) })
+        assertFalse(state.isPlain)
+        state.change(brighter)
+        state.change(start.turned(1))
+        assertEquals("whatever else is done, they stay", 1, state.masks.size)
+        state.reset()
+        assertTrue(state.masks.isEmpty())
     }
 
     @Test

@@ -91,6 +91,10 @@
     <string name="edit_curve_left">Move left</string>
     <string name="edit_curve_right">Move right</string>
     <string name="edit_curve_hint">Tap the curve to add a point, tap one twice to remove it.</string>
+    <string name="edit_mask_gradient">Gradient</string>
+    <string name="edit_mask_circle">Circle</string>
+    <string name="edit_mask_brush">Brush</string>
+    <string name="edit_mask_name">%1$s %2$s</string>
     <string name="edit_neutral">Set %1$s back</string>
     <string name="edit_crop">Crop</string>
     <string name="edit_percent">%1$s %%</string>

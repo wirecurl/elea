@@ -3415,7 +3415,8 @@ impl Stage {
     }
 
     fn is_known(&self) -> bool {
-        self.0.is_known
+        // The desktop app does not draw masks.
+        self.0.is_known && self.0.masks().is_empty()
     }
 }
 

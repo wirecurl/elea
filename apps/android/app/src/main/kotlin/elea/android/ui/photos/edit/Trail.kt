@@ -1,5 +1,6 @@
 package elea.android.ui.photos.edit
 
+import elea.core.Mask
 import elea.core.PhotoDraft
 import elea.core.PhotoEdit
 import elea.core.PhotoSize
@@ -17,24 +18,30 @@ internal val EDITS =
         ignoreUnknownKeys = true
     }
 
-/** An edit on its way: how the photo is turned and cropped, and its light and colour. */
+/** An edit on its way: how the photo is turned and cropped, its light and colour, and those that parts of it have. */
 internal data class Step(
     val draft: PhotoDraft,
     val colour: Colour = Colour.PLAIN,
+    val masks: List<Mask> = emptyList(),
 ) {
-    val isOriginal: Boolean get() = draft.edit.isLike(PhotoEdit.NONE) && colour == Colour.PLAIN
+    val isOriginal: Boolean
+        get() = draft.edit.isLike(PhotoEdit.NONE) && colour == Colour.PLAIN && masks.isEmpty()
 
-    val stage: Stage get() = Stage(EDITS.encodeToString(draft.edit), colour.text, isKnown = true)
+    val stage: Stage get() = Stage(EDITS.encodeToString(draft.edit), colour.text, masks, isKnown = true)
+
+    /** What its light and colour are drawn by, without what comes last. */
+    val recipe: Recipe get() = Recipe(colour.withoutFinish(), masks.filterNot { it.isNeutral })
 
     /** Whether the photo shows the same in both. The ratio and the like are no part of it yet. */
-    fun isLike(other: Step): Boolean = draft.edit.isLike(other.draft.edit) && colour == other.colour
+    fun isLike(other: Step): Boolean =
+        draft.edit.isLike(other.draft.edit) && colour == other.colour && masks == other.masks
 
     companion object {
         /** That has a photo of [size] show as at that [stage]. */
         fun of(
             stage: Stage,
             size: PhotoSize,
-        ) = Step(PhotoDraft.of(EDITS.decodeFromString(stage.geometry), size), Colour.of(stage.colour))
+        ) = Step(PhotoDraft.of(EDITS.decodeFromString(stage.geometry), size), Colour.of(stage.colour), stage.masks)
     }
 }
 

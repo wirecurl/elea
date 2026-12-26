@@ -7,6 +7,7 @@ import android.graphics.ColorSpace
 import android.graphics.Paint
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withClip
+import elea.engine.BrightnessMap
 import elea.engine.DetailMap
 import elea.engine.Development
 import elea.engine.Grain
@@ -34,7 +35,7 @@ internal fun ColorSpace?.toDraw(): ColorSpace = if (this?.isWideGamut == true) D
 /** Of a picture decoded into the space that [toDraw] says. */
 internal val Bitmap.space: Space get() = if (colorSpace == DISPLAY_P3) Space.DISPLAY_P3 else Space.SRGB
 
-private val copying = Paint().apply { blendMode = BlendMode.SRC }
+internal val copying = Paint().apply { blendMode = BlendMode.SRC }
 
 /** Calls [work] with the pixels of a strip after the other, in one array for all of them. */
 private inline fun Bitmap.strips(work: (Bitmap, ByteArray, Rows) -> Unit) {
@@ -54,6 +55,9 @@ internal fun Bitmap.lightMap(): LightMap = LightMap(width, height, space).also(:
 
 /** The detail of this photo, which is in the memory of the app. */
 internal fun Bitmap.detailMap(): DetailMap = DetailMap(width, height, space).also(::tell)
+
+/** How bright it is around each place of this photo, which is in the memory of the app. */
+internal fun Bitmap.brightnessMap(): BrightnessMap = BrightnessMap(width, height, space).also(::tell)
 
 private fun Bitmap.tell(map: PhotoMap) = strips { _, pixels, rows -> map.add(pixels, rows) }
 

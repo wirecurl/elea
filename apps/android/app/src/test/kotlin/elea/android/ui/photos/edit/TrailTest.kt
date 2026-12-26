@@ -1,9 +1,12 @@
 package elea.android.ui.photos.edit
 
 import elea.core.CropRatio
+import elea.core.Gradient
+import elea.core.Mask
 import elea.core.PhotoDraft
 import elea.core.PhotoEdit
 import elea.core.PhotoSize
+import elea.core.Place
 import elea.engine.Colour
 import elea.engine.Setting
 import kotlinx.serialization.json.Json
@@ -23,6 +26,8 @@ class TrailTest {
     private fun at(degrees: Int) = Step(start.straightenedTo(degrees.toDouble()))
 
     private fun trail(vararg degrees: Int) = degrees.fold(Trail(Step(start))) { trail, to -> trail.with(at(to)) }
+
+    private val sky = Mask(Gradient(Place(0.5, 0.1), Place(0.5, 0.4)))
 
     private val Trail.degrees get() = steps.map { it.draft.straighten.toInt() }
 
@@ -81,15 +86,29 @@ class TrailTest {
     }
 
     @Test
+    fun `a mask is a step, also while it changes nothing yet`() {
+        val trail = trail(1).with(at(1).copy(masks = listOf(sky)))
+        assertEquals(3, trail.steps.size)
+        assertFalse(Step(start, masks = listOf(sky)).isOriginal)
+        assertEquals(
+            listOf(sky),
+            trail
+                .with(at(1))
+                .undone()
+                .shown.masks,
+        )
+    }
+
+    @Test
     fun `a step is told to the server and read back as it was`() {
         val size = PhotoSize(4000, 3000)
-        val step = Step(start.turned(1).straightenedTo(-2.5), Colour.PLAIN.with(Setting.TINT, 7.0))
+        val step = Step(start.turned(1).straightenedTo(-2.5), Colour.PLAIN.with(Setting.TINT, 7.0), listOf(sky))
         assertTrue(Step.of(step.stage, size).isLike(step))
         val sent = Json.parseToJsonElement(Trail(Step(start)).with(at(1)).with(step).toSend()).jsonArray
         assertEquals(2, sent.size)
         val edit = checkNotNull(sent.last().jsonObject["edit"]).toString()
         assertEquals(step.draft.edit, lenient.decodeFromString<PhotoEdit>(edit))
-        assertTrue(edit, "\"tint\":7.0" in edit)
+        assertTrue(edit, "\"tint\":7.0" in edit && "\"to\":[0.5,0.4]" in edit)
     }
 
     @Test

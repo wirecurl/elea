@@ -163,7 +163,7 @@ impl Library {
 
     fn styled(&self, key: i64, style: &EditStyle, source: Source) -> Result<Outcome> {
         let Some(photo) = self.inner.store.photo_source(key)? else { return Ok(Outcome::Gone) };
-        if photo.edits.shown.as_ref().is_some_and(Settings::is_of_a_later_version) {
+        if photo.edits.shown.as_ref().is_some_and(Settings::is_beyond_the_desktop) {
             return Ok(Outcome::Gone);
         }
         let before = photo.edits.shown.clone();

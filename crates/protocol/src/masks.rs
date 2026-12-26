@@ -178,6 +178,11 @@ impl Mask {
             && self.adjustments.is_valid()
     }
 
+    /// Those of an edit if this version knows all there is about them.
+    pub fn all_known<'de, D: Deserializer<'de>>(masks: D) -> Option<Vec<Self>> {
+        strict(masks).ok().flatten().filter(|masks| Self::are_valid(masks))
+    }
+
     /// Whether these may be the masks of a photo.
     #[must_use]
     pub fn are_valid(masks: &[Self]) -> bool {

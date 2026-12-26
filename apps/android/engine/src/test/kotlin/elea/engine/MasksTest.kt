@@ -10,6 +10,7 @@ import elea.core.Place
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -209,5 +210,51 @@ class MasksTest {
         assertNull(brush.strokeAlong(path, 0.05, most = 0))
         val masks = listOf(round, Mask(strokes = List(100) { stroke }))
         assertEquals(listOf(2800, 0, 2800), List(3) { Brush.roomIn(masks, it) })
+    }
+
+    @Test
+    fun `the history tells what became of the masks and keeps them`() {
+        val stages =
+            listOf(
+                emptyList(),
+                listOf(round),
+                listOf(round, round.copy(inverted = true)),
+                listOf(round, round.copy(inverted = true).with(Setting.TINT, 12.0)),
+                listOf(round, round.with(Setting.TINT, 12.0)),
+                listOf(round.with(Setting.TINT, 12.0)),
+            ).map { Stage(PLAIN, Colour.PLAIN.text, it, isKnown = true) }
+        val second = MaskName(MaskKind.CIRCLE, 2)
+        assertEquals(
+            listOf(
+                Phrase.MaskAdded(MaskName(MaskKind.CIRCLE, 1)),
+                Phrase.MaskAdded(second),
+                Phrase.MaskAmount(second, Setting.TINT.ordinal, 12.0),
+                Phrase.MaskChanged(second),
+                Phrase.MaskRemoved(MaskName(MaskKind.CIRCLE, 1)),
+            ),
+            Stage.words(stages, WIDTH, HEIGHT).drop(1).map { it.phrases.single() },
+        )
+        assertFalse(stages[1].isSame(stages[0]))
+        assertEquals(second, stages[2].masks.nameOf(1))
+
+        val steps = Stage.steps(stages.take(2), at = 1)
+        assertTrue(steps, """"masks":[{"circle":""" in steps)
+        val removed = Stage.steps(listOf(stages[1], stages[0]), at = 1)
+        assertTrue("that there are none is said", """"masks":[]""" in removed)
+        assertNotEquals(stages[1], stages[2])
+    }
+
+    @Test
+    fun `a saved edit with masks is known, but not one with masks of a later version`() {
+        fun entry(mask: String) =
+            """{"id":1,"action":"edited","style":null,"createdAt":"2026-05-01T10:00:01Z","edit":
+                {"mirrored":false,"quarterTurns":0,"straighten":0,"crop":$ALL,"masks":[$mask]}}"""
+        val circle = """"circle":{"centre":[0.5,0.375],"radii":[0.2,0.1],"feather":50}"""
+        for ((mask, isKnown) in listOf("{$circle}" to true, """{$circle,"sky":true}""" to false)) {
+            History("""{"entries":[${entry(mask)}],"later":0}""", WIDTH, HEIGHT).use {
+                assertEquals(mask, isKnown, it.versions.last().isKnown)
+                assertEquals(listOf(round), it.stage(it.versions.lastIndex).masks)
+            }
+        }
     }
 }

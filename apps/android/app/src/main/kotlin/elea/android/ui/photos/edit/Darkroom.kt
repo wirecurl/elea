@@ -14,13 +14,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import elea.core.Mask
 import elea.core.PhotoSize
 import elea.engine.Colour
 import elea.engine.Development
 import elea.engine.Fineness
 import elea.engine.LookTable
+import elea.engine.PhotoMasks
 import elea.engine.Rows
 import elea.engine.Setting
+import elea.engine.changesDetail
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -143,6 +146,25 @@ private fun Piece.fills(
 /** Finds the bytes of the table of an imported look, on the server only if it is to `fetch` them. */
 internal typealias FindTable = suspend (sha256: String, fetch: Boolean) -> ByteArray?
 
+/** What light and colour a photo gets: all of it by its [colour], and parts of it by its [masks] besides. */
+internal data class Recipe(
+    val colour: Colour = Colour.PLAIN,
+    val masks: List<Mask> = emptyList(),
+) {
+    val isPlain: Boolean get() = colour == Colour.PLAIN && masks.isEmpty()
+    val evensLight: Boolean get() = colour[Setting.EVEN_LIGHT] > 0
+    val changesDetail: Boolean
+        get() = DETAILS.any { colour[it] != 0.0 } || masks.any { it.changesDetail }
+
+    /** Whether a mask is only where the photo is so bright. */
+    val hasRanges: Boolean get() = masks.any { it.brightness != null }
+
+    companion object {
+        /** What of the detail of a photo can be changed, as the shader has it. */
+        val DETAILS = listOf(Setting.TEXTURE, Setting.CLARITY, Setting.DEHAZE)
+    }
+}
+
 /** The table of the last look, which is mostly that of the next one too. For one at a time. */
 private class LastTable(
     private val find: FindTable,
@@ -184,8 +206,12 @@ internal class Darkroom(
     var isLacking by mutableStateOf(false)
         private set
 
-    /** The last colour that was asked for, and whether [shown] is exactly that. */
-    private var newest: Colour? = null
+    /** Where the mask is that was last asked for, as [Developer.draw] has it. */
+    var area: Bitmap? by mutableStateOf(null)
+        private set
+
+    /** The last recipe that was asked for, and whether [shown] is exactly that. */
+    private var newest: Recipe? = null
     private var isExact = false
     private val expectsDetail = CompletableDeferred<Unit>()
 
@@ -195,12 +221,14 @@ internal class Darkroom(
     }
 
     /**
-     * Follows [colours], which are [without what comes last][Colour.withoutFinish], until it is cancelled: roughly at
-     * once, and exactly once they stay. It does the latter again whenever there are other [pixels] of the photo.
+     * Follows [recipes], which are [without what comes last][Step.recipe], until it is cancelled: roughly at once, and
+     * exactly once they stay. It does the latter again whenever there are other [pixels] of the photo. Of
+     * the [areas] it draws the last one.
      */
     suspend fun develop(
-        colours: Flow<Colour>,
+        recipes: Flow<Recipe>,
         pixels: Flow<Any?> = flowOf(null),
+        areas: Flow<MaskArea?> = flowOf(null),
     ) = withContext(work) {
         val developer = lazy(open)
         try {
@@ -211,7 +239,7 @@ internal class Darkroom(
                 }
                 launch {
                     LastTable(find).use { table ->
-                        colours.conflate().collect {
+                        recipes.conflate().collect {
                             await(it)
                             show(it, developer, table, isExact = false)
                             // More than the screen shows would only make the phone warm.
@@ -219,10 +247,16 @@ internal class Darkroom(
                         }
                     }
                 }
+                launch {
+                    areas.conflate().collect { wanted ->
+                        area = wanted?.let { developer.value.draw(it) }
+                        withFrameNanos {}
+                    }
+                }
                 // Beside the other one, which must not wait for it when the finger moves on.
                 launch {
                     LastTable(find).use { table ->
-                        combine(colours, pixels) { colour, _ -> colour }.collectLatest {
+                        combine(recipes, pixels) { recipe, _ -> recipe }.collectLatest {
                             delay(SETTLED)
                             show(it, developer, table, isExact = true)
                         }
@@ -230,31 +264,32 @@ internal class Darkroom(
                 }
             }
         } finally {
+            area = null
             if (developer.isInitialized()) developer.value.close()
         }
     }
 
     @Synchronized
-    private fun await(colour: Colour) {
-        newest = colour
+    private fun await(recipe: Recipe) {
+        newest = recipe
         isExact = false
     }
 
     private suspend fun show(
-        colour: Colour,
+        recipe: Recipe,
         developer: Lazy<Developer>,
         table: LastTable,
         isExact: Boolean,
     ) {
         fun developed(
-            colour: Colour,
+            recipe: Recipe,
             table: LookTable?,
-        ) = if (colour == Colour.PLAIN) plain else developer.value.develop(colour, table, isExact)
+        ) = if (recipe.isPlain) plain else developer.value.develop(recipe, table, isExact)
 
-        val whole = developed(colour, table.of(colour, fetch = isExact))
-        val picture = whole ?: developed(colour.withoutLook(), null) ?: plain
+        val whole = developed(recipe, table.of(recipe.colour, fetch = isExact))
+        val picture = whole ?: developed(recipe.copy(colour = recipe.colour.withoutLook()), null) ?: plain
         synchronized(this) {
-            if (newest != colour || (this.isExact && !isExact)) return
+            if (newest != recipe || (this.isExact && !isExact)) return
             this.isExact = isExact
             isLacking = whole == null
             shown = picture
@@ -287,18 +322,16 @@ internal fun Bitmap.drawable(): Bitmap {
 internal interface Developer : AutoCloseable {
     fun prepareDetail()
 
-    /** Null when it cannot draw [colour] with the [table] there is. Rough ones are asked for one after the other. */
+    /** Null when it cannot draw [recipe] with the [table] there is. Rough ones are asked for one after the other. */
     fun develop(
-        colour: Colour,
+        recipe: Recipe,
         table: LookTable?,
         isExact: Boolean,
     ): Shown?
+
+    /** How much of a mask is where on the photo, as the alpha of a picture of all of it. */
+    fun draw(area: MaskArea): Bitmap
 }
-
-internal val Colour.evensLight: Boolean get() = this[Setting.EVEN_LIGHT] > 0
-
-internal val Colour.changesDetail: Boolean
-    get() = listOf(Setting.TEXTURE, Setting.CLARITY, Setting.DEHAZE).any { this[it] != 0.0 }
 
 /** Has the processor do it, for phones whose Android does not let an app do so on the graphics chip. */
 internal class PixelDeveloper(
@@ -307,6 +340,7 @@ internal class PixelDeveloper(
     private val photo = negative.own
     private val light = lazy { photo.lightMap() }
     private val detail = lazy { photo.detailMap() }
+    private val ground = MaskGround(photo)
     private val small = photo.within(QUICK_PIXELS)
     private val source = ByteArray(small.byteCount).also { small.copyPixelsToBuffer(ByteBuffer.wrap(it)) }
     private val pixels = ByteArray(source.size)
@@ -321,21 +355,25 @@ internal class PixelDeveloper(
     }
 
     override fun develop(
-        colour: Colour,
+        recipe: Recipe,
         table: LookTable?,
         isExact: Boolean,
     ): Shown? {
         val fineness = if (isExact) Fineness.FINE else Fineness.QUICK
-        val even = if (colour.evensLight) light.value else null
-        val detail = if (colour.changesDetail) detail.value else null
-        return Development.of(colour.adjustments, photo.space, even, detail, table, fineness)?.use {
+        val even = if (recipe.evensLight) light.value else null
+        val detail = if (recipe.changesDetail) detail.value else null
+        val brightness = if (recipe.hasRanges) ground.brightness else null
+        val masks = recipe.masks.ifEmpty { null }?.let { PhotoMasks(it, ground.places, brightness) }
+        return Development.of(recipe.colour.adjustments, photo.space, even, detail, table, fineness, masks)?.use {
             Picture(if (isExact) whole(it) else quick(it))
         }
     }
 
+    override fun draw(area: MaskArea): Bitmap = ground.draw(area)
+
     override fun close() {
-        if (light.isInitialized()) light.value.close()
-        if (detail.isInitialized()) detail.value.close()
+        listOf(light, detail).filter { it.isInitialized() }.forEach { it.value.close() }
+        ground.close()
     }
 
     private fun quick(development: Development): Bitmap {

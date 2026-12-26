@@ -77,6 +77,15 @@ impl Settings {
         sent
     }
 
+    /// The same for masks.
+    #[must_use]
+    pub fn telling_masks(mut sent: Value) -> Value {
+        if let Value::Object(fields) = &mut sent {
+            fields.entry(MASKS).or_insert_with(|| json!([]));
+        }
+        sent
+    }
+
     fn placed(this: Option<&Self>, edit: &PhotoEdit) -> Map<String, Value> {
         let CropArea { left, top, width, height } = edit.crop;
         let mut fields = this.map(|settings| settings.0.clone()).unwrap_or_default();
@@ -145,7 +154,18 @@ impl Settings {
     /// Whether it does something this version does not know, beyond light and colour.
     pub fn is_of_a_later_version(&self) -> bool {
         let has_crop_only = self.0.get("crop").and_then(Value::as_object).is_some_and(|crop| crop.len() == 4);
-        !has_crop_only || self.others().iter().any(|(name, _)| *name != "adjustments")
+        let is_known = |(name, value): &(&str, &Value)| match *name {
+            "adjustments" => true,
+            MASKS => Mask::all_known(*value).is_some(),
+            _ => false,
+        };
+        !has_crop_only || !self.others().iter().all(is_known)
+    }
+
+    /// Whether the desktop app cannot draw it, which knows no masks.
+    #[must_use]
+    pub fn is_beyond_the_desktop(&self) -> bool {
+        self.is_of_a_later_version() || !self.masks().is_empty()
     }
 
     /// By how many quarters the result of `from` is to be turned for that of `to`; `None` when the two differ in more.
@@ -298,6 +318,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn that_there_are_no_masks_can_be_told() {
+        let sent = |edit: Option<&Settings>| Settings::telling_masks(Settings::to_send(edit).0)["masks"].clone();
+        assert_eq!((sent(None), sent(Some(&settings(&json!({}))))), (json!([]), json!([])));
+        let round = json!([{ "circle": { "centre": [0.5, 0.5], "radii": [0.1, 0.1], "feather": 20 } }]);
+        assert_eq!(sent(Some(&settings(&json!({ "masks": round })))), round);
+    }
+
+    #[test]
     fn masks_take_the_place_of_those_there_were_and_all_else_stays() {
         let round = json!({ "circle": { "centre": [0.5, 0.5], "radii": [0.1, 0.1], "feather": 20 }, "glow": 1 });
         let masked = settings(&json!({ "masks": [round], "lens": 3 }));
@@ -339,5 +367,17 @@ pub(crate) mod tests {
         assert!(settings(&json!({ "perspective": { "vertical": 40.0, "roll": 1 } })).is_of_a_later_version());
         let bent = json!({ "crop": { "left": 0.1, "top": 0.2, "width": 0.5, "height": 0.6, "angle": 1 } });
         assert!(settings(&bent).is_of_a_later_version());
+
+        let round = json!({ "circle": { "centre": [0.5, 0.5], "radii": [0.1, 0.1], "feather": 20 } });
+        let masked = settings(&json!({ "masks": [round] }));
+        assert!(!masked.is_of_a_later_version() && masked.is_beyond_the_desktop());
+        assert!(!settings(&json!({})).is_beyond_the_desktop());
+        let mut glowing = round.clone();
+        glowing["circle"]["glow"] = json!(3);
+        let mut flat = round;
+        flat["circle"]["radii"] = json!([0.1, 0.0]);
+        for later in [json!([glowing]), json!([flat]), json!([{ "sky": true }])] {
+            assert!(settings(&json!({ "masks": later })).is_of_a_later_version(), "{later}");
+        }
     }
 }

@@ -674,11 +674,11 @@ class LibraryTest {
         }
 
     @Test
-    fun `an edit says that there is no perspective only to a server that knows one`() =
+    fun `an edit says that there is no perspective and no mask only to a server that knows them`() =
         test { library ->
             val keys = longArrayOf(library.with(asset(1)))
             val crop = PhotoEdit(crop = Area(0.0, 0.0, 0.5, 1.0))
-            val editing = ArrayDeque(listOf(null, 2, 3))
+            val editing = ArrayDeque(listOf(null, 2, 3, 4))
             val infos = CopyOnWriteArrayList<String>()
             media = { path ->
                 if (path == "/api/server") {
@@ -693,8 +693,8 @@ class LibraryTest {
 
             suspend fun sent(turns: Int): JsonObject {
                 val edit = crop.copy(quarterTurns = turns)
-                val steps = """[{"edit":{"perspective":{}},"name":null},{"edit":{"perspective":{}},"name":null}]"""
-                library.edit(EditChange.Set(edit, """{"adjustments":{}}""", steps), keys)
+                val step = """{"edit":{"perspective":{},"masks":[]},"name":null}"""
+                library.edit(EditChange.Set(edit, """{"adjustments":{}}""", steps = "[$step,$step]"), keys)
                 library.status.first { it.waiting == 0 }
                 val command = generateSequence { server.takeRequest() }.first { it.url.encodedPath == "/api/commands" }
                 val request = Json.parseToJsonElement(checkNotNull(command.body).utf8()).jsonObject
@@ -703,13 +703,15 @@ class LibraryTest {
 
             fun said(command: JsonObject) =
                 (listOf(command) + command.getValue("steps").jsonArray.map { it.jsonObject })
-                    .map { it.getValue("edit").jsonObject["perspective"]?.toString() }
+                    .map { it.getValue("edit").jsonObject }
+                    .map { "${it["perspective"]} ${it["masks"]}" }
 
-            assertEquals("it would refuse the edit", List(3) { null }, said(sent(1)))
+            assertEquals("it would refuse the edit", List(3) { "null null" }, said(sent(1)))
             assertEquals("asked again when it did not say", 2, infos.size)
-            assertEquals("it was updated", List(3) { "{}" }, said(sent(2)))
-            assertEquals(List(3) { "{}" }, said(sent(3)))
-            assertEquals("known by now", 3, infos.size)
+            assertEquals("it was updated", List(3) { "{} null" }, said(sent(2)))
+            assertEquals("and again", List(3) { "{} []" }, said(sent(3)))
+            assertEquals(List(3) { "{} []" }, said(sent(0)))
+            assertEquals("known by now", 4, infos.size)
         }
 
     @Test

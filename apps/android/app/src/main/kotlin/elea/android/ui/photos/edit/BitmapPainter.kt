@@ -20,6 +20,8 @@ import elea.core.Projection
 import elea.engine.Colour
 import elea.engine.Development
 import elea.engine.LookTable
+import elea.engine.MaskPlaces
+import elea.engine.PhotoMasks
 import elea.store.EditLight
 import elea.store.EditPainter
 import elea.store.PhoneFile
@@ -108,16 +110,27 @@ internal class BitmapPainter(
         val isPlain = decoded.config == Bitmap.Config.ARGB_8888
         val photo = if (isPlain) decoded else decoded.copy(Bitmap.Config.ARGB_8888, true)
         val adjustments = light.adjustments
-        val look = LookTable.neededBy(adjustments)?.let { sha256 -> light.table?.let { LookTable.of(sha256, it) } }
-        return look.use { table ->
-            val map = if (Development.needsLight(adjustments)) photo.lightMap() else null
-            map.use { even ->
-                val detailMap = if (Development.needsDetail(adjustments)) photo.detailMap() else null
-                detailMap
-                    .use { detail ->
-                        Development.of(adjustments, photo.space, even, detail, table)?.use(photo::develop)
-                    }?.let { photo }
-            }
+        val recipe = Recipe(masks = light.masks.filterNot { it.isNeutral })
+        val open = ArrayList<AutoCloseable>()
+
+        fun <T : AutoCloseable> T.closedLater() = also(open::add)
+        return try {
+            val look = LookTable.neededBy(adjustments)?.let { sha256 -> light.table?.let { LookTable.of(sha256, it) } }
+            look?.closedLater()
+            val even = if (Development.needsLight(adjustments)) photo.lightMap().closedLater() else null
+            val needsDetail = Development.needsDetail(adjustments) || recipe.changesDetail
+            val detail = if (needsDetail) photo.detailMap().closedLater() else null
+            val brightness = if (recipe.hasRanges) photo.brightnessMap().closedLater() else null
+            val masks =
+                recipe.masks.ifEmpty { null }?.let {
+                    PhotoMasks(it, MaskPlaces(photo.width, photo.height).closedLater(), brightness)
+                }
+            Development
+                .of(adjustments, photo.space, even, detail, look, masks = masks)
+                ?.use(photo::develop)
+                ?.let { photo }
+        } finally {
+            open.forEach { it.close() }
         }
     }
 
