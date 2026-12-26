@@ -94,6 +94,10 @@ internal enum class Field(
 
     /** Whether the edit still holds whose command has the change's name as its id. */
     PHOTO_UNDO("photo_undo"),
+
+    /** Whether something is pinned, and that it has another place among the pins. The change's name says what and where. */
+    PIN("pin"),
+    PIN_MOVE("pin_move"),
     ;
 
     val isOfPeople: Boolean
@@ -107,6 +111,8 @@ internal enum class Field(
 
     /** Whether it is about how photos are shown. */
     val isOfEdits: Boolean get() = this in setOf(PHOTO_EDIT, PHOTO_TURN, PHOTO_RESET, PHOTO_STYLE, PHOTO_UNDO)
+
+    val isOfPins: Boolean get() = this == PIN || this == PIN_MOVE
 }
 
 /**
@@ -258,6 +264,7 @@ internal class QueuedChange(
             field.isOfPeople -> peopleCommand()
             field.isOfCorrections -> correctionCommand()
             field.isOfEdits -> editCommand()
+            field.isOfPins -> pinCommand()
             else -> assetCommand()
         }
 
@@ -435,6 +442,9 @@ internal class Changes(
         }
         return true
     }
+
+    /** Shows a [change] of the pins and queues it for the server; says whether it changes anything. */
+    fun enqueue(change: PinChange): Boolean = database.write { enqueue(it, change) }
 
     /** Keeps in which [order] this phone shows the [album], about which the server hears nothing. */
     fun setOrder(

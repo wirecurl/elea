@@ -37,4 +37,16 @@
     <string name="recognition_unknown">Wie viele Fotos angesehen sind, ließ sich nicht laden.</string>
     <string name="recognition_of_contents">Dokumente, Belege, Handschrift und Illustrationen: %1$s</string>
     <string name="recognition_of_codes">QR-Codes: %1$s</string>
+    <string name="collections_pinned">Angeheftet</string>
+    <string name="pin_add">An Sammlungen anheften</string>
+    <string name="pin_remove">Nicht mehr anheften</string>
+    <string name="pin_forward">Nach vorn</string>
+    <string name="pin_back">Nach hinten</string>
+    <string name="tile_actions">Aktionen für %1$s</string>
+    <plurals name="pinned_places">
+        <item quantity="one">%1$s Ort</item>
+        <item quantity="other">%1$s Orte</item>
+    </plurals>
+    <string name="refused_place_gone">Nicht angeheftet: Von diesem Ort gibt es kein Foto mehr.</string>
+    <string name="refused_too_many_pins">Nicht angeheftet: Es sind schon 100 Dinge. Löse zuerst einige.</string>
 </resources>

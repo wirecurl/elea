@@ -22,6 +22,7 @@ import elea.android.ui.AlbumLinksRoute
 import elea.android.ui.AlbumMembersRoute
 import elea.android.ui.CriteriaRoute
 import elea.android.ui.Nav
+import elea.android.ui.collections.PinMenuItem
 import elea.android.ui.components.EleaIcon
 import elea.android.ui.components.NameDialog
 import elea.android.ui.household.Dealings
@@ -30,6 +31,7 @@ import elea.store.Album
 import elea.store.AlbumChange
 import elea.store.AlbumRole
 import elea.store.Library
+import elea.store.Pin
 
 /** What a user is asked before it happens to an album. */
 internal enum class AlbumQuestion { RENAME, DELETE, LEAVE }
@@ -56,6 +58,7 @@ internal fun AlbumMenu(
             MenuItem(R.drawable.lucide_maximize, R.string.tile_open) { choose(onOpen) }
             HorizontalDivider()
         }
+        PinMenuItem(Pin.OfAlbum(album.id), choose, below = true)
         val members = { choose { nav.open(AlbumMembersRoute(album.id)) } }
         if (album.role == AlbumRole.OWNER) {
             MenuItem(R.drawable.lucide_pencil, R.string.album_rename) { choose { onAsk(AlbumQuestion.RENAME) } }

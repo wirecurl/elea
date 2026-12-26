@@ -2,6 +2,7 @@ package elea.android.ui.photos
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -65,11 +66,25 @@ internal fun CoverTile(
     images: ImageLoader<Bitmap>,
     name: String,
     modifier: Modifier = Modifier,
+    @DrawableRes icon: Int = R.drawable.lucide_images,
+    about: @Composable ColumnScope.() -> Unit,
+) = PictureTile(
+    name,
+    { square -> if (cover == null) NoCover(icon, square) else CoverImage(cover, images, square) },
+    modifier,
+    about,
+)
+
+/** A square [picture] with a [name] and what is [about] it. */
+@Composable
+internal fun PictureTile(
+    name: String,
+    picture: @Composable (Modifier) -> Unit,
+    modifier: Modifier = Modifier,
     about: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier) {
-        val square = Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.large)
-        if (cover == null) NoCover(square) else CoverImage(cover, images, square)
+        picture(Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.large))
         Text(
             name,
             Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
@@ -91,9 +106,12 @@ internal fun AboutCover(text: String) =
     )
 
 @Composable
-private fun NoCover(modifier: Modifier) {
+private fun NoCover(
+    @DrawableRes icon: Int,
+    modifier: Modifier,
+) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), Alignment.Center) {
-        EleaIcon(R.drawable.lucide_images, null, size = 32.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        EleaIcon(icon, null, size = 32.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

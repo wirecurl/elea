@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -215,6 +216,17 @@ public class Library private constructor(
      */
     public suspend fun recognition(scope: Scope): Recognition? =
         unlessMissing { api.get<Recognition>("api/collections/progress", mapOf("scope" to scope.key)) }
+
+    /** What the user pinned, in their order; null while the server is not known to have pins. */
+    public val pins: Flow<List<Pin>?> =
+        revision
+            .map { database.look(::readPins) }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.IO)
+
+    /** What the user pinned as far as [scope] shows it, and again whenever something about it changed; null as [pins]. */
+    public fun pinned(scope: Scope): Flow<List<Pinned>?> =
+        following(ofPeople = true) { readPinned(it, scope) }.distinctUntilChanged()
 
     /** The memories of [day] in what the library shows of [scope], the latest year first, and again when they changed. */
     public fun memories(
@@ -903,6 +915,9 @@ public class Library private constructor(
     /** Changes albums, all or none, as [change] does assets. */
     public suspend fun change(albumChanges: List<AlbumChange>): Boolean = enqueue { changes.enqueue(albumChanges) }
 
+    /** Changes the pins, as [change] does assets. */
+    public suspend fun change(change: PinChange): Boolean = enqueue { changes.enqueue(change) }
+
     /**
      * Changes people, as [change] does assets. Says what takes it back; null when it changed nothing, or was not
      * possible, about which [refused] tells.
@@ -1335,6 +1350,7 @@ public class Library private constructor(
                         household.inbox.fetch()
                     }
                 fetchAlbums()
+                fetchPins()
                 pull(sync)
                 told?.let(household.inbox::keep)
                 mutableStatus.update { it.copy(complete = true, problem = null) }
@@ -1407,13 +1423,27 @@ public class Library private constructor(
 
     /**
      * Fetches the list of albums, and what is in those the user changed, before the sync that lets go of the changes on
-     * top. Without an answer the list stays as it was; it is no reason not to sync.
+     * top.
      */
-    private suspend fun fetchAlbums() {
-        try {
+    private suspend fun fetchAlbums() =
+        beside {
             val told = api.get<List<ToldAlbum>>("api/albums")
             withContext(Dispatchers.IO) { settle(database.write { keepAlbums(it, told, userId) }) }
             withContext(Dispatchers.IO) { database.look(::albumsWithSentEntries) }.forEach { read(it) }
+        }
+
+    /** Fetches the pins, which one server knows and an older one does not, before the sync lets go of the changes on top. */
+    private suspend fun fetchPins() =
+        beside {
+            val told = unlessMissing { api.get<JsonArray>("api/pins") }
+            val isNews = withContext(Dispatchers.IO) { database.write { keepPins(it, told) } }
+            if (isNews) revision.update { it + 1 }
+        }
+
+    /** Has [fetch] get what the sync does not bring. Without an answer that stays as it was; it is no reason not to sync. */
+    private suspend fun beside(fetch: suspend () -> Unit) {
+        try {
+            fetch()
         } catch (e: ApiException) {
             if (e is ApiException.Unreachable || (e is ApiException.Refused && e.code == "unauthenticated")) throw e
         }

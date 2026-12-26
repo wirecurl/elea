@@ -470,4 +470,5 @@ internal val MIGRATIONS =
         ALTER TABLE sync_state ADD COLUMN tells_contents INTEGER NOT NULL DEFAULT 0;
         UPDATE sync_state SET cursor = NULL, resyncing = 1, generation = generation + 1 WHERE cursor IS NOT NULL
         """,
+        "CREATE TABLE pins (list TEXT NOT NULL) STRICT",
     )

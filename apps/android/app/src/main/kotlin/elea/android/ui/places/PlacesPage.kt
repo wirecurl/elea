@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import elea.android.R
 import elea.android.ui.Nav
 import elea.android.ui.PlaceRoute
+import elea.android.ui.collections.PinAction
 import elea.android.ui.components.GroupRow
 import elea.android.ui.components.IconAction
 import elea.android.ui.components.Page
@@ -75,6 +76,7 @@ import elea.android.ui.photos.rememberPhotosState
 import elea.android.ui.photos.thumbnails
 import elea.android.ui.photos.wantCovers
 import elea.store.Library
+import elea.store.Pin
 import elea.store.Place
 import elea.store.PlaceNames
 import elea.store.PlaceSummary
@@ -135,6 +137,10 @@ private class PlacesImages(
 
 private val NoPlaces = Absence(R.drawable.lucide_map_pin, R.string.places_empty_title, R.string.places_empty_text)
 
+/** The way to the page of a place. */
+internal val PlaceSummary.route: PlaceRoute
+    get() = PlaceRoute(id, place.city, place.region, place.countryCode, place.german?.city, place.german?.region)
+
 /** The places where photos and videos were taken, on a map or in a list. */
 @Composable
 internal fun PlacesPage(
@@ -155,20 +161,7 @@ internal fun PlacesPage(
     val empty = rememberScrollState()
     val labels = rememberLabels()
     val work = rememberCoroutineScope()
-    val open = { summary: PlaceSummary ->
-        val place = summary.place
-        val german = place.german
-        nav.open(
-            PlaceRoute(
-                summary.id,
-                place.city,
-                place.region,
-                place.countryCode,
-                german?.city,
-                german?.region,
-            ),
-        )
-    }
+    val open = { summary: PlaceSummary -> nav.open(summary.route) }
     LaunchedEffect(images, status.problem) { if (status.problem == null) images.retry() }
 
     val shown = places
@@ -188,6 +181,7 @@ internal fun PlacesPage(
         compact = onMap,
         actions = {
             LeftOutFilter(libraries)
+            PinAction(Pin.Places)
             if (!shown.isNullOrEmpty()) {
                 LayoutButton(layout.other) {
                     layout = layout.other
@@ -385,7 +379,10 @@ internal fun PlacePage(
         labels.city(place),
         state,
         onBack,
-        actions = { LeftOutFilter(libraries) },
+        actions = {
+            LeftOutFilter(libraries)
+            PinAction(Pin.OfPlace(route.id))
+        },
         header = {
             val area = listOfNotNull(labels.region(place), labels.country(place.countryCode)).joinToString()
             Text(

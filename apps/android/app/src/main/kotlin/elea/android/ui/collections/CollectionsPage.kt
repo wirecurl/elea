@@ -1,8 +1,8 @@
 package elea.android.ui.collections
 
 import android.graphics.Bitmap
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,7 +38,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -69,10 +71,16 @@ import elea.android.ui.photos.rememberPhotosState
 import elea.android.ui.photos.viewer.isLate
 import elea.android.ui.photos.wantCovers
 import elea.store.CollectionSummary
+import elea.store.Collections
+import elea.store.Cover
 import elea.store.Library
 import elea.store.PhotoCollection
+import elea.store.Pin
+import elea.store.PinChange
+import elea.store.Pinned
 import elea.store.Subject
 import elea.store.TimelineView
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val NoneYet =
@@ -88,6 +96,8 @@ internal fun CollectionsPage(
     val scope = libraries.scope
     val collections by remember(library, scope) { library.collections(scope) }.collectAsStateWithLifecycle(null)
     val status by library.status.collectAsStateWithLifecycle()
+    val pinned by remember(library, scope) { library.pinned(scope).map { it.orEmpty() } }
+        .collectAsStateWithLifecycle(null)
     val progress = rememberProgress(library, scope, online = status.problem == null)
     val covers = rememberCovers(library)
     val messages = remember { SnackbarHostState() }
@@ -100,7 +110,8 @@ internal fun CollectionsPage(
     val read = collections
     val shown = read?.all
     val groups = shown?.let { inGroups(it, mayGrow = progress is Progress.Told && progress.isUnfinished) }
-    val isEmpty = read != null && groups.isNullOrEmpty()
+    val pins = pinned
+    val isEmpty = read != null && groups.isNullOrEmpty() && pins?.isEmpty() == true
     Page(
         stringResource(R.string.collections),
         remember(isEmpty) { if (isEmpty) PageScroll { empty.value } else grid.pageScroll() },
@@ -110,8 +121,23 @@ internal fun CollectionsPage(
         Box(Modifier.fillMaxSize()) {
             Refreshing(library::refresh, covered) {
                 when {
-                    read == null -> {
+                    read == null || pins == null -> {
                         if (isLate(true)) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    }
+
+                    pins.isNotEmpty() -> {
+                        val note = if (groups.isNullOrEmpty()) lackOf(read) else null
+                        CollectionGrid(
+                            pins,
+                            groups.orEmpty(),
+                            progress.notes(labels),
+                            note,
+                            covers,
+                            grid,
+                            labels,
+                            covered,
+                            nav,
+                        )
                     }
 
                     shown == null && read.isTold == false -> {
@@ -136,9 +162,7 @@ internal fun CollectionsPage(
                     }
 
                     else -> {
-                        CollectionGrid(groups, progress.notes(labels), covers, grid, labels, covered) {
-                            nav.open(CollectionRoute(it.key))
-                        }
+                        CollectionGrid(pins, groups, progress.notes(labels), null, covers, grid, labels, covered, nav)
                     }
                 }
             }
@@ -158,25 +182,47 @@ private fun GettingThere(
     contentPadding: PaddingValues,
 ) = Statement(null, R.string.collections_loading_title, R.string.collections_loading_text, scroll, contentPadding)
 
-/** The collections in their [groups], with [notes] on how far that of the contents is. */
+/** Why there are no collections below what is pinned. */
+@StringRes
+private fun lackOf(collections: Collections): Int =
+    when {
+        collections.all != null -> R.string.collections_empty_text
+        collections.isTold == false -> R.string.collections_untold_text
+        else -> R.string.collections_loading_text
+    }
+
+/**
+ * What is [pinned], then the collections in their [groups], with [notes] on how far that of the contents is, or what they
+ * [lack].
+ */
 @Composable
 private fun CollectionGrid(
+    pinned: List<Pinned>,
     groups: List<Pair<CollectionGroup, List<CollectionSummary>>>,
     notes: List<String>,
+    @StringRes lack: Int?,
     covers: ImageLoader<Bitmap>,
     grid: LazyGridState,
     labels: Labels,
     contentPadding: PaddingValues,
-    onOpen: (PhotoCollection) -> Unit,
+    nav: Nav,
 ) {
-    LaunchedEffect(covers, grid, groups) {
-        val byCollection = groups.flatMap { it.second }.associate { it.collection to it.cover }
+    val summaries = groups.flatMap { it.second }.associateBy { it.collection }
+    LaunchedEffect(covers, grid, pinned, groups) {
+        val byKey: Map<Any, Cover?> =
+            summaries.mapValues { it.value.cover } + pinned.associate { it.key to it.cover(summaries) }
         snapshotFlow {
-            val tiles = grid.layoutInfo.visibleItemsInfo.filter { it.key in byCollection }
+            val tiles = grid.layoutInfo.visibleItemsInfo.filter { it.key in byKey }
             tiles.map { it.key } to tiles.minOfOrNull { it.size.width }
         }.collect { (visible, pixels) ->
-            if (pixels != null) covers.wantCovers(visible.mapNotNull { byCollection[it] }, pixels)
+            if (pixels != null) covers.wantCovers(visible.mapNotNull { byKey[it] }, pixels)
         }
+    }
+    // The grid holds on to what is first: at the top, what is pinned before it would stay out of sight.
+    // Between composition and layout, so that no frame shows it otherwise.
+    DisposableEffect(grid, pinned) {
+        if (grid.firstVisibleItemIndex == 0) grid.requestScrollToItem(0, grid.firstVisibleItemScrollOffset)
+        onDispose {}
     }
     val direction = LocalLayoutDirection.current
     // Letters larger than this need fewer tiles in a line, or they cut the names off.
@@ -194,27 +240,56 @@ private fun CollectionGrid(
         verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        for ((group, collections) in groups) {
-            item(group, { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp), Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(group.label),
-                        Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    if (group == CollectionGroup.CONTENT) notes.forEach { AboutCollections(it) }
-                }
-            }
-            items(collections, key = { it.collection }) { (collection, count, cover) ->
-                CoverTile(
-                    cover,
+        if (pinned.isNotEmpty()) {
+            item("pinned", WholeLine) { GroupTitle(R.string.collections_pinned) }
+            itemsIndexed(pinned, key = { _, one -> one.key }) { index, one ->
+                PinnedTile(
+                    one,
+                    summaries,
+                    ahead = pinned.getOrNull(index - 1)?.let { PinChange.Move(one.pin, it.pin) },
+                    // Behind the next one is before the one after that.
+                    back =
+                        pinned.getOrNull(index + 1)?.let {
+                            PinChange.Move(one.pin, pinned.getOrNull(index + 2)?.pin)
+                        },
                     covers,
-                    stringResource(collection.label),
-                    Modifier.animateItem().clip(MaterialTheme.shapes.large).clickable { onOpen(collection) },
-                ) { AboutCover(labels.count(R.plurals.timeline_count, count)) }
+                    labels,
+                    nav,
+                    Modifier.animateItem(),
+                )
             }
         }
+        for ((group, collections) in groups) {
+            item(group, WholeLine) {
+                GroupTitle(group.label) { if (group == CollectionGroup.CONTENT) notes.forEach { AboutCollections(it) } }
+            }
+            items(collections, key = { it.collection }) { (collection, count, cover) ->
+                val pin = Pin.OfCollection(collection)
+                val name = stringResource(collection.label)
+                HeldTile(
+                    name,
+                    hasMenu = LocalPins.current.has(pin) != null,
+                    onOpen = { nav.open(CollectionRoute(collection.key)) },
+                    Modifier.animateItem(),
+                    menu = { choose -> PinMenuItem(pin, choose) },
+                ) {
+                    CoverTile(cover, covers, name, it) { AboutCover(labels.count(R.plurals.timeline_count, count)) }
+                }
+            }
+        }
+        if (lack != null) item("lack", WholeLine) { AboutCollections(stringResource(lack)) }
     }
+}
+
+private val WholeLine: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+
+@Composable
+private fun GroupTitle(
+    @StringRes title: Int,
+    about: @Composable () -> Unit = {},
+) = Column(Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp), Arrangement.spacedBy(4.dp)) {
+    Text(stringResource(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    about()
 }
 
 @Composable
@@ -260,7 +335,10 @@ internal fun PhotoCollectionPage(
         stringResource(collection.label),
         state,
         onBack,
-        actions = { LeftOutFilter(libraries) },
+        actions = {
+            LeftOutFilter(libraries)
+            PinAction(Pin.OfCollection(collection))
+        },
         header = {
             if (count != null && instead == null) {
                 Column(

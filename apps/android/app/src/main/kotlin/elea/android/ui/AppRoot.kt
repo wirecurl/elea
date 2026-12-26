@@ -53,7 +53,10 @@ import elea.android.ui.backup.BackupPage
 import elea.android.ui.backup.BackupSetup
 import elea.android.ui.backup.LocalBackup
 import elea.android.ui.collections.CollectionsPage
+import elea.android.ui.collections.LocalPins
 import elea.android.ui.collections.PhotoCollectionPage
+import elea.android.ui.collections.PinAction
+import elea.android.ui.collections.rememberPins
 import elea.android.ui.components.GlassGround
 import elea.android.ui.components.LocalTabBarHeight
 import elea.android.ui.components.TabItem
@@ -94,6 +97,7 @@ import elea.core.SessionState
 import elea.media.MediaStoreIndex
 import elea.media.mediaChanges
 import elea.store.Library
+import elea.store.Pin
 import elea.store.TimelineView
 import elea.store.networks
 import kotlinx.coroutines.delay
@@ -236,6 +240,7 @@ private fun SignedInApp(
     val albums = rememberAlbums(library)
     val search = rememberSearch(library)
     val faces = rememberFaces(library)
+    val pins = rememberPins(library)
     val guests = rememberGuestDesk(library)
     val invitations by rememberReceived(library)
     val unseen by rememberUnseen(library)
@@ -250,6 +255,7 @@ private fun SignedInApp(
                 LocalTabBarHeight provides barHeight,
                 LocalBackup provides app.backup,
                 LocalFaces provides faces,
+                LocalPins provides pins,
                 LocalOpenPerson provides nav::openPerson,
                 LocalReminders provides app.reminders,
             ) {
@@ -274,7 +280,10 @@ private fun SignedInApp(
                     composable<SearchRoute> { SearchTab(search, nav, onCover = { covered = it }) }
                     composable<LibraryRoute> { LibraryPage(library, account, nav) }
                     composable<FavouritesRoute> {
-                        CollectionPage(library, TimelineView.FAVOURITES, stringResource(R.string.favourites), nav::back)
+                        val title = stringResource(R.string.favourites)
+                        CollectionPage(library, TimelineView.FAVOURITES, title, nav::back) {
+                            PinAction(Pin.Favourites)
+                        }
                     }
                     composable<ArchiveRoute> {
                         CollectionPage(library, TimelineView.ARCHIVE, stringResource(R.string.archive), nav::back)

@@ -91,6 +91,7 @@ class LibraryTest {
                         "/api/libraries/shared/invitations",
                         "/api/me/notices",
                         "/api/me/notice-settings",
+                        "/api/pins",
                         -> {
                             refusal(404, "not_found")
                         }

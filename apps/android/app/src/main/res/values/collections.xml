@@ -37,4 +37,16 @@
     <string name="recognition_unknown">How many photos were looked at could not be loaded.</string>
     <string name="recognition_of_contents">Documents, receipts, handwriting and illustrations: %1$s</string>
     <string name="recognition_of_codes">QR codes: %1$s</string>
+    <string name="collections_pinned">Pinned</string>
+    <string name="pin_add">Pin to collections</string>
+    <string name="pin_remove">Unpin</string>
+    <string name="pin_forward">Move forward</string>
+    <string name="pin_back">Move back</string>
+    <string name="tile_actions">Actions for %1$s</string>
+    <plurals name="pinned_places">
+        <item quantity="one">%1$s place</item>
+        <item quantity="other">%1$s places</item>
+    </plurals>
+    <string name="refused_place_gone">Not pinned: there is no photo from this place any more.</string>
+    <string name="refused_too_many_pins">Not pinned: 100 things are already. Unpin some first.</string>
 </resources>

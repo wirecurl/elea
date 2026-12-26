@@ -1235,6 +1235,10 @@ store, so they are there offline, and an edit that still waits counts as one.
 - **What photos show** the app knows from the sync, so these collections are there and counted offline, too. "Not a
   receipt" and "Recognised as…" wait for the server like other corrections, and each can be undone. How far recognising
   is only the server knows: the page asks while it is open. Without an answer it says of none of them that it is empty.
+- **Pinned** things stand above the groups. Holding a tile pins it, moves it forward or back or takes it away; the pages
+  of what can be pinned have a button, the menus of albums and people an item. All of it works offline: each step waits
+  in the queue on its own and is laid over the list the server last told, so a pin from another device stays. The
+  favourites and places have an icon there, everything else its picture. An older server offers no pinning.
 
 ### Corrections on Android
 

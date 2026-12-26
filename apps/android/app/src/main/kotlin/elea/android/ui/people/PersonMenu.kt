@@ -15,9 +15,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import elea.android.R
+import elea.android.ui.collections.PinMenuItem
 import elea.android.ui.components.EleaIcon
 import elea.store.PersonChange
 import elea.store.PersonSummary
+import elea.store.Pin
 
 /**
  * What can be done with a person as a whole; without being [online], what the server decides says so. It can be opened
@@ -43,6 +45,7 @@ internal fun PersonMenu(
             PersonMenuItem(R.drawable.lucide_maximize, stringResource(R.string.tile_open)) { choose(onOpen) }
             HorizontalDivider()
         }
+        PinMenuItem(Pin.OfPerson(person.id), choose)
         PersonMenuItem(
             R.drawable.lucide_pencil,
             stringResource(if (person.name == null) R.string.person_add_name else R.string.person_rename),
